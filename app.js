@@ -1,5 +1,5 @@
 /**
- * Ruokaskanneri - barcode scanner + nutrition/heart-health evaluation.
+ * Sydänkoodi - barcode scanner + nutrition/heart-health evaluation.
  * Data source: Open Food Facts (https://world.openfoodfacts.org).
  */
 
@@ -1196,7 +1196,7 @@ function registerSW() {
 function init() {
   wireUI();
   registerSW();
-  console.log('Ruokaskanneri v' + APP_VERSION);
+  console.log('Sydänkoodi v' + APP_VERSION);
   // If launched with ?code=...
   const params = new URLSearchParams(location.search);
   const code = params.get('code');

@@ -1,7 +1,7 @@
 {
-  "id": "/ruokaskanneri/",
-  "name": "Ruokaskanneri",
-  "short_name": "Ruokaskanneri",
+  "id": "/sydankoodi/",
+  "name": "Sydänkoodi",
+  "short_name": "Sydänkoodi",
   "description": "Skannaa ruokatuotteiden viivakoodeja ja saa sydänystävällinen arvio.",
   "start_url": "./index.html",
   "scope": "./",

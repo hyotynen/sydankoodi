@@ -1,16 +1,16 @@
-# Ruokaskanneri
+# Sydänkoodi
 
-Selainpohjainen sovellus elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
+PWA-sovellus suomalaisten elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
 
 **Versio:** 0.1.0
 
 ## Live
 
-👉 **https://hyotynen.github.io/ruokaskanneri/**
+👉 **https://hyotynen.github.io/sydankoodi/**
 
 ## About
 
-Ruokaskanneri on selainpohjainen sovellus, joka auttaa tekemään sydänystävällisempiä ruokavalintoja kaupassa. Skannaa tuotteen viivakoodi puhelimella, niin sovellus näyttää ravintoarvot ja antaa selkeän arvion suolan, sokerin, tyydyttyneiden rasvojen ja kuidun perusteella. Sovellus ehdottaa myös parempia vaihtoehtoja samasta tuotekategoriasta.
+Sydänkoodi on selainpohjainen sovellus, joka auttaa tekemään sydänystävällisempiä ruokavalintoja kaupassa. Skannaa tuotteen viivakoodi puhelimella, niin sovellus näyttää ravintoarvot ja antaa selkeän arvion suolan, sokerin, tyydyttyneiden rasvojen ja kuidun perusteella. Sovellus ehdottaa myös parempia vaihtoehtoja samasta tuotekategoriasta.
 
 ## Ominaisuudet
 

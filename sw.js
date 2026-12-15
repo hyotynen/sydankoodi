@@ -1,6 +1,6 @@
-/* Offline shell cache with automatic update for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v0.1.0i';
-const ASSET_VERSION = '20261215h';
+/* Offline shell cache with automatic update for Sydänkoodi */
+const CACHE_NAME = 'sydankoodi-v0.1.0j';
+const ASSET_VERSION = '20261215i';
 const PRECACHE = [
   './',
   './index.html',
