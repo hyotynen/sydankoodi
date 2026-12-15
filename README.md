@@ -6,11 +6,7 @@ PWA-sovellus suomalaisten ruokapakettien viivakoodien skannaamiseen. Sovellus ha
 
 ## Live
 
-👉 **[Avaa Ruokaskanneri (live)](https://hyotynen.github.io/ruokaskanneri/)**
-
-- **Repositorio:** https://github.com/hyotynen/ruokaskanneri
-- **Releases:** https://github.com/hyotynen/ruokaskanneri/releases
-- **Versio:** 0.1.0
+👉 **(https://hyotynen.github.io/ruokaskanneri/)**
 
 ## About
 
@@ -18,12 +14,12 @@ Ruokaskanneri on selainpohjainen PWA, joka auttaa tekemään sydänystävällise
 
 ## Ominaisuudet
 
-- Skannaa EAN/UPC-viivakoodeja laitteen kameralla (BarcodeDetector + ZXing-varapolku)
+- Skannaa EAN/UPC-viivakoodeja laitteen kameralla
 - Hakee tuotteen ravintoarvot Open Food Facts API:sta
 - Arvioi tuotteen pisteillä (0–100) sydänterveyden näkökulmasta
 - Näyttää keskeiset ravintoarvot: suola, sokerit, tyydyttynyt rasva, kuitu
 - Antaa suosituksia ja ehdottaa parempia vaihtoehtoja samasta kategoriasta
-- Toimii PWA:na (asennettava Android/desktop, offline-välimuisti sovelluskuorelle)
+- Toimii PWA:na
 
 ## Asennus puhelimeen (PWA)
 
@@ -34,20 +30,6 @@ Ruokaskanneri on selainpohjainen PWA, joka auttaa tekemään sydänystävällise
 
 Kameraskannaus vaatii suojatun yhteyden (HTTPS) tai `localhost`-ympäristön.
 
-```bash
-python3 -m http.server 8765
-```
-
-Avaa selaimessa: `http://localhost:8765`
-
-## Julkaisu (GitHub Pages)
-
-```bash
-gh repo create ruokaskanneri --public --source=. --remote=origin --push
-OWNER=$(gh api user -q .login)
-gh api "repos/$OWNER/ruokaskanneri/pages" -X POST -f build_type=legacy -f "source[branch]=main" -f "source[path]=/"
-```
-
 ## Tietolähde ja vastuu
 
 - Tuotetiedot: [Open Food Facts](https://world.openfoodfacts.org/) (avoin data, ODbL)
@@ -55,7 +37,7 @@ gh api "repos/$OWNER/ruokaskanneri/pages" -X POST -f build_type=legacy -f "sourc
 
 ## Lisenssi
 
-Tämä teos on lisensoitu [Creative Commons Nimeä-EiKaupallinen-JaaSamoin 4.0 Kansainvälinen (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) -lisenssillä.
+Tämä sovellus on lisensoitu [Creative Commons Nimeä-EiKaupallinen-JaaSamoin 4.0 Kansainvälinen (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) -lisenssillä.
 
 ## Rakenne
 
