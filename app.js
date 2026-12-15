@@ -40,6 +40,9 @@ const els = {
   satVal: $('satVal'),
   satBar: $('satBar'),
   satHint: $('satHint'),
+  softVal: $('softVal'),
+  softBar: $('softBar'),
+  softHint: $('softHint'),
   fiberVal: $('fiberVal'),
   fiberBar: $('fiberBar'),
   fiberHint: $('fiberHint'),
@@ -162,6 +165,18 @@ function getNutrients(p) {
   let fat = num(n.fat_100g);
   if (fat !== null && (fat < 0 || fat > 100)) fat = null;
 
+  let mono = num(n['monounsaturated-fat_100g']);
+  if (mono === null) mono = num(n.monounsaturated_fat_100g);
+  if (mono !== null && (mono < 0 || mono > 100)) mono = null;
+
+  let poly = num(n['polyunsaturated-fat_100g']);
+  if (poly === null) poly = num(n.polyunsaturated_fat_100g);
+  if (poly !== null && (poly < 0 || poly > 100)) poly = null;
+  if (mono !== null && poly !== null && fat !== null && mono + poly > fat + 0.5) {
+    mono = null;
+    poly = null;
+  }
+
   // energy: prefer kcal
   let kcal = num(n['energy-kcal_100g']);
   if (kcal === null) {
@@ -170,7 +185,30 @@ function getNutrients(p) {
   }
   if (kcal !== null && (kcal < 0 || kcal > 950)) kcal = null;
 
-  return { salt, sugars, sat, fiber, protein, fat, kcal };
+  return { salt, sugars, sat, fiber, protein, fat, mono, poly, kcal };
+}
+
+// Soft (unsaturated) vs hard (saturated) fat. Open Food Facts gives MUFA/PUFA
+// for many products; otherwise estimate soft fat as total minus saturated.
+function getFatProfile(n) {
+  let soft = null;
+  if (n.mono !== null || n.poly !== null) {
+    soft = (n.mono || 0) + (n.poly || 0);
+    if (n.fat !== null) soft = Math.min(soft, n.fat);
+    // Some products carry 0 for MUFA/PUFA even though fat exceeds saturated fat;
+    // fall back to the total-minus-saturated estimate in that case.
+    if (soft === 0 && n.fat !== null && n.sat !== null && n.fat - n.sat > 0.5) {
+      soft = n.fat - n.sat;
+    }
+  } else if (n.fat !== null && n.sat !== null) {
+    soft = Math.max(0, n.fat - n.sat);
+  }
+  const total = (n.fat !== null && n.fat > 0)
+    ? n.fat
+    : ((soft !== null && n.sat !== null) ? soft + n.sat : null);
+  const softShare = (soft !== null && total && total > 0) ? clamp(soft / total, 0, 1) : null;
+  const ratio = (soft !== null && n.sat !== null && n.sat > 0) ? soft / n.sat : null;
+  return { soft, softShare, ratio };
 }
 
 // ---------- Health evaluation (heart / cholesterol oriented) ----------
@@ -225,6 +263,16 @@ function computeAssessment(product) {
   // mild extra penalty for very salty+saturated combo
   if (n.salt !== null && n.sat !== null && n.salt > 1.2 && n.sat > 4) score -= 5;
 
+  // Fat quality: soft (unsaturated) fat is favourable, hard-dominated fat is not.
+  const fatProfile = getFatProfile(n);
+  if (fatProfile.softShare !== null && n.fat !== null && n.fat >= 2) {
+    if (fatProfile.softShare >= 0.6) {
+      score += Math.min(6, 2 + ((fatProfile.softShare - 0.6) / 0.4) * 4);
+    } else if (fatProfile.softShare < 0.35) {
+      score -= Math.min(8, ((0.35 - fatProfile.softShare) / 0.35) * 8);
+    }
+  }
+
   // missing data penalty (don't over-reward unknown products)
   const missing = ['salt','sugars','sat'].filter(k => n[k] === null).length;
   if (missing > 0) score -= missing * 4;
@@ -241,7 +289,7 @@ function computeAssessment(product) {
   const nutrients = buildNutrientBullets(n, levels);
   const recommendation = buildRecommendation(n, levels, grade, pickName(product));
 
-  return { n, levels, score, grade, label, tone, heart, nutrients, recommendation, missing };
+  return { n, levels, score, grade, label, tone, heart, nutrients, recommendation, missing, fatProfile };
 }
 
 function buildHeartAdvice(n, levels) {
@@ -258,6 +306,19 @@ function buildHeartAdvice(n, levels) {
   else if (levels.sat === 'ok') items.push({ t: `Tyydyttynyttä rasvaa kohtalaisesti (${fmt(n.sat)} g/100 g). Suosi useammin pehmeitä rasvoja.`, c: 'warn' });
   else items.push({ t: `Paljon tyydyttynyttä rasvaa (${fmt(n.sat)} g/100 g). Voi nostaa LDL-kolesterolia.`, c: 'bad' });
 
+  // Fat quality: share of soft (unsaturated) fat
+  const fp = getFatProfile(n);
+  if (fp.softShare !== null && n.fat !== null && n.fat >= 3) {
+    const pct = Math.round(fp.softShare * 100);
+    if (pct >= 60) {
+      items.push({ t: `Rasvasta ${pct} % on pehmeää (tyydyttymätöntä). Rasvan laatu on sydämen kannalta hyvä.`, c: 'good' });
+    } else if (pct >= 35) {
+      items.push({ t: `Rasvasta ${pct} % on pehmeää. Suosi nykyistä enemmän tyydyttymättömiä rasvoja.`, c: 'warn' });
+    } else {
+      items.push({ t: `Vain ${pct} % rasvasta on pehmeää – valtaosa on kovaa rasvaa. Vaihda pehmeämpiin rasvoihin.`, c: 'bad' });
+    }
+  }
+
   // Fiber
   if (n.fiber !== null) {
     if (levels.fiber === 'good') items.push({ t: `Kuitua runsaasti (${fmt(n.fiber)} g/100 g). Kuidulla on kolesterolia alentava vaikutus.`, c: 'good' });
@@ -272,13 +333,22 @@ function buildHeartAdvice(n, levels) {
     items.push({ t: `Sokeria vähän (${fmt(n.sugars)} g/100 g).`, c: 'good' });
   }
 
-  return items.slice(0, 4);
+  return items.slice(0, 5);
 }
 
 function buildNutrientBullets(n, levels) {
   const items = [];
+  const fp = getFatProfile(n);
   items.push({ t: `Energia: ${n.kcal !== null ? fmt(n.kcal, 0) + ' kcal / 100 g' : 'ei tiedossa'}`, c: '' });
-  items.push({ t: `Rasva yhteensä: ${n.fat !== null ? fmt(n.fat) + ' g' : '–'} (tyydyttynyt ${n.sat !== null ? fmt(n.sat) + ' g' : '–'})`, c: levels.sat === 'bad' ? 'bad' : (levels.sat === 'ok' ? 'warn' : 'good') });
+  const fatDetail = [
+    `tyydyttynyt ${n.sat !== null ? fmt(n.sat) + ' g' : '–'}`,
+    `pehmeä ${fp.soft !== null ? fmt(fp.soft) + ' g' : '–'}`,
+  ].join(' · ');
+  items.push({ t: `Rasva yhteensä: ${n.fat !== null ? fmt(n.fat) + ' g' : '–'} (${fatDetail})`, c: levels.sat === 'bad' ? 'bad' : (levels.sat === 'ok' ? 'warn' : 'good') });
+  if (fp.ratio !== null) {
+    const fpColor = fp.softShare >= 0.6 ? 'good' : (fp.softShare >= 0.35 ? 'warn' : 'bad');
+    items.push({ t: `Pehmeän ja kovan rasvan suhde: ${fmt(fp.ratio)} : 1`, c: fpColor });
+  }
   items.push({ t: `Sokerit: ${n.sugars !== null ? fmt(n.sugars) + ' g' : '–'}`, c: levels.sugar === 'bad' ? 'bad' : (levels.sugar === 'ok' ? 'warn' : 'good') });
   items.push({ t: `Suola: ${n.salt !== null ? fmt(n.salt, 2) + ' g' : '–'}`, c: levels.salt === 'bad' ? 'bad' : (levels.salt === 'ok' ? 'warn' : 'good') });
   items.push({ t: `Kuitu: ${n.fiber !== null ? fmt(n.fiber) + ' g' : '–'}${n.protein !== null ? ' · Proteiini: ' + fmt(n.protein) + ' g' : ''}`, c: levels.fiber === 'good' ? 'good' : '' });
@@ -289,6 +359,8 @@ function buildRecommendation(n, levels, grade, name) {
   const tips = [];
   if (levels.salt === 'bad') tips.push('valitse matalasuolaisempi vaihtoehto (alle 0,3 g suolaa / 100 g)');
   if (levels.sat === 'bad') tips.push('vaihda pehmeämpään rasvaan tai vähärasvaisempaan vaihtoehtoon');
+  const fp = getFatProfile(n);
+  if (fp.softShare !== null && n.fat !== null && n.fat >= 3 && fp.softShare < 0.5) tips.push('lisää pehmeän rasvan osuutta (kasviöljyt, pähkinät, siemenet, kala)');
   if (levels.sugar === 'bad') tips.push('suosi vähemmän sokeria sisältävää tuotetta');
   if (levels.fiber === 'bad') tips.push('nosta kuitua valitsemalla täysjyvä- tai kuitulisätyn version');
 
@@ -326,6 +398,23 @@ function showProduct() {
   els.productCard.hidden = false;
 }
 
+// Bring the result panel into view after a product is identified, but only
+// when it is not already visible (avoids jumping on the two-column desktop layout).
+function scrollToResults() {
+  const panel = document.getElementById('resultPanel');
+  if (!panel) return;
+  const vh = window.innerHeight || document.documentElement.clientHeight;
+  const rect = panel.getBoundingClientRect();
+  const alreadyVisible = rect.top < vh * 0.55 && rect.bottom > vh * 0.35;
+  if (alreadyVisible) return;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  try {
+    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  } catch (_) {
+    panel.scrollIntoView();
+  }
+}
+
 function setMeter(barEl, hintEl, value, low, high, opts) {
   const inverted = opts && opts.inverted;
   if (value === null) {
@@ -355,6 +444,24 @@ function setMeter(barEl, hintEl, value, low, high, opts) {
   barEl.className = cls;
   hintEl.textContent = hint;
   return level;
+}
+
+function setSoftMeter(soft, share, ratio) {
+  if (share === null) {
+    els.softVal.textContent = soft !== null ? fmt(soft) + ' g' : '–';
+    els.softBar.style.width = '0%';
+    els.softBar.className = 'meter-fill';
+    els.softHint.textContent = 'Ei tietoa rasvan laadusta';
+    return;
+  }
+  const pct = Math.round(share * 100);
+  els.softVal.textContent = pct + ' %';
+  els.softBar.style.width = clamp(pct, 4, 100) + '%';
+  const lvl = share >= 0.6 ? 'good' : (share >= 0.35 ? 'warn' : 'bad');
+  els.softBar.className = 'meter-fill ' + lvl;
+  let hint = `Pehmeää ${soft !== null ? fmt(soft) + ' g' : '–'}`;
+  if (ratio !== null) hint += ` · suhde ${fmt(ratio)} : 1`;
+  els.softHint.textContent = hint;
 }
 
 function renderProduct(product) {
@@ -420,6 +527,8 @@ function renderProduct(product) {
   els.satVal.textContent = n.sat !== null ? fmt(n.sat) + ' g' : '–';
   setMeter(els.satBar, els.satHint, n.sat, TH.sat.low, TH.sat.high);
 
+  setSoftMeter(a.fatProfile.soft, a.fatProfile.softShare, a.fatProfile.ratio);
+
   els.fiberVal.textContent = n.fiber !== null ? fmt(n.fiber) + ' g' : '–';
   setMeter(els.fiberBar, els.fiberHint, n.fiber, TH.fiber.ok, TH.fiber.good, { inverted: true });
 
@@ -430,6 +539,7 @@ function renderProduct(product) {
   els.recommendationText.textContent = a.recommendation;
 
   showProduct();
+  scrollToResults();
 }
 
 function renderAlternatives(items, currentCode) {
