@@ -62,6 +62,9 @@ const state = {
   rafId: null,
   lastCode: null,
   lastScanAt: 0,
+  pendingCode: null,
+  pendingCount: 0,
+  pendingAt: 0,
   busy: false,
   deferredPrompt: null,
   installAvailable: false,
@@ -80,6 +83,21 @@ function normalizeBarcode(raw) {
   const digits = String(raw).replace(/\D/g, '');
   if (digits.length < 8 || digits.length > 14) return null;
   return digits;
+}
+
+// Validate the GTIN check digit (EAN-8/12/13/14). This rejects most misreads.
+function isValidGtin(digits) {
+  if (!digits) return false;
+  const len = digits.length;
+  if (len !== 8 && len !== 12 && len !== 13 && len !== 14) return false;
+  let sum = 0;
+  for (let i = 0; i < len - 1; i++) {
+    const d = digits.charCodeAt(len - 2 - i) - 48;
+    if (d < 0 || d > 9) return false;
+    sum += d * (i % 2 === 0 ? 3 : 1);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return check === (digits.charCodeAt(len - 1) - 48);
 }
 
 function escapeHtml(str) {
@@ -634,22 +652,6 @@ async function startScan() {
 
   const hasNativeDetector = 'BarcodeDetector' in window;
 
-  // Browsers without BarcodeDetector (iOS WebKit): let ZXing own the camera.
-  if (!hasNativeDetector) {
-    state.scanning = true;
-    els.viewport.classList.add('live', 'scanning');
-    els.startBtn.disabled = true;
-    els.stopBtn.disabled = false;
-    try {
-      await startZxingLoop();
-    } catch (err) {
-      console.error(err);
-      stopScan();
-      setStatus(cameraErrorMessage(err), 'error');
-    }
-    return;
-  }
-
   try {
     setStatus('Käynnistetään kameraa…');
     const constraints = {
@@ -681,14 +683,17 @@ async function startScan() {
     els.stopBtn.disabled = false;
     setStatus('Pidä viivakoodi kehyksessä…');
 
-    try {
-      const formats = await getSupportedBarcodeFormats();
-      state.detector = new window.BarcodeDetector({ formats });
-      startNativeLoop();
-    } catch (e) {
-      console.warn('BarcodeDetector unavailable, using ZXing', e);
-      state.detector = null;
-      releaseCamera();
+    if (hasNativeDetector) {
+      try {
+        const formats = await getSupportedBarcodeFormats();
+        state.detector = new window.BarcodeDetector({ formats });
+        startNativeLoop();
+      } catch (e) {
+        console.warn('BarcodeDetector unavailable, using ZXing', e);
+        state.detector = null;
+        await startZxingLoop();
+      }
+    } else {
       await startZxingLoop();
     }
   } catch (err) {
@@ -719,7 +724,7 @@ function stopScan() {
 }
 
 async function getSupportedBarcodeFormats() {
-  const wanted = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+  const wanted = ['ean_13','ean_8','upc_a','upc_e'];
   if (window.BarcodeDetector && typeof window.BarcodeDetector.getSupportedFormats === 'function') {
     try {
       const supported = await window.BarcodeDetector.getSupportedFormats();
@@ -733,11 +738,30 @@ async function getSupportedBarcodeFormats() {
 function handleDetected(rawValue) {
   const code = normalizeBarcode(rawValue);
   if (!code) return;
+  if (!isValidGtin(code)) return;
+  if (state.busy) return;
   const now = Date.now();
   if (code === state.lastCode && (now - state.lastScanAt) < 4000) return;
-  if (state.busy) return;
+
+  // Require two consecutive reads of the same valid code before looking it up.
+  // A single blurry frame can still produce a plausible number; a repeat confirms it.
+  if (code === state.pendingCode && (now - state.pendingAt) < 2500) {
+    state.pendingCount += 1;
+  } else {
+    state.pendingCode = code;
+    state.pendingCount = 1;
+  }
+  state.pendingAt = now;
+
+  if (state.pendingCount < 2) {
+    setStatus('Varmistetaan viivakoodia…');
+    return;
+  }
+
+  state.pendingCode = null;
+  state.pendingCount = 0;
   state.lastScanAt = now;
-  // small haptic feedback on supported devices
+  state.lastCode = code;
   if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {}
   setStatus('Koodi tunnistettu: ' + code, 'ok');
   lookupBarcode(code);
@@ -774,14 +798,17 @@ function drawBox(points) {
 }
 
 let roiCanvas = null;
-const ROI = { x0: 0.10, x1: 0.90, y0: 0.22, y1: 0.78 };
+// Slightly larger than the on-screen guide frame so the code doesn't have to be perfectly aligned.
+const ROI = { x0: 0.05, x1: 0.95, y0: 0.12, y1: 0.88 };
+const ROI_MAX_WIDTH = 1080;
 
 function getRoiCanvas() {
   if (!roiCanvas) roiCanvas = document.createElement('canvas');
   return roiCanvas;
 }
 
-async function detectInRoi(video) {
+// Crop the video to the guide area and downscale it for fast decoding.
+function grabRoi(video) {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   const ox = Math.round(vw * ROI.x0);
@@ -790,7 +817,7 @@ async function detectInRoi(video) {
   const sh = Math.max(1, Math.round(vh * (ROI.y1 - ROI.y0)));
 
   const canvas = getRoiCanvas();
-  const scale = Math.min(1, 1100 / sw);
+  const scale = Math.min(1, ROI_MAX_WIDTH / sw);
   const cw = Math.max(1, Math.round(sw * scale));
   const ch = Math.max(1, Math.round(sh * scale));
   if (canvas.width !== cw || canvas.height !== ch) {
@@ -799,10 +826,14 @@ async function detectInRoi(video) {
   }
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(video, ox, oy, sw, sh, 0, 0, cw, ch);
+  return { canvas, ox, oy, scale };
+}
 
-  const barcodes = await state.detector.detect(canvas);
+async function detectInRoi(video) {
+  const roi = grabRoi(video);
+  const barcodes = await state.detector.detect(roi.canvas);
   if (!barcodes || !barcodes.length) return null;
-  return { barcode: barcodes[0], ox, oy, scale };
+  return { barcode: barcodes[0], ox: roi.ox, oy: roi.oy, scale: roi.scale };
 }
 
 function startNativeLoop() {
@@ -849,7 +880,6 @@ function startNativeLoop() {
         console.warn('BarcodeDetector failed repeatedly, switching to ZXing', err);
         if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
         state.detector = null;
-        releaseCamera();
         startZxingLoop();
         return;
       }
@@ -860,14 +890,13 @@ function startNativeLoop() {
 }
 
 async function startZxingLoop() {
-  // Lazy-load ZXing as a fallback for browsers without BarcodeDetector (e.g. Safari/iOS)
+  // Lazy-load ZXing as a fallback for browsers without BarcodeDetector (e.g. Safari/iOS).
   setStatus('Ladataan skanneria…');
   try {
     await loadScriptOnce('https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js', () => window.ZXing);
   } catch (e) {
     console.error(e);
     setStatus('Skanneria ei voitu ladata. Syötä viivakoodi käsin.', 'error');
-    // keep camera on? not useful without decoder
     stopScan();
     return;
   }
@@ -878,50 +907,57 @@ async function startZxingLoop() {
     stopScan();
     return;
   }
+
+  // Retail (EAN/UPC) only. Keeping the format list narrow avoids the false
+  // positives that code-39/ITF/QR produce on noisy camera frames.
   const hints = new Map();
   const formats = [
     ZXing.BarcodeFormat.EAN_13,
     ZXing.BarcodeFormat.EAN_8,
     ZXing.BarcodeFormat.UPC_A,
     ZXing.BarcodeFormat.UPC_E,
-    ZXing.BarcodeFormat.CODE_128,
-    ZXing.BarcodeFormat.CODE_39,
-    ZXing.BarcodeFormat.ITF,
   ];
   hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
-  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
 
-  const reader = new ZXing.BrowserMultiFormatReader(hints, 120);
+  const reader = new ZXing.BrowserMultiFormatReader(hints, 0);
   state.zxingReader = reader;
   state.zxingActive = true;
   setStatus('Pidä viivakoodi kehyksessä…');
 
-  const onResult = (result) => {
+  let lastDetect = 0;
+  const tick = (ts) => {
     if (!state.scanning) return;
-    if (result && result.getText) handleDetected(result.getText());
-    // err is normal when no code found in frame; ignore
-  };
-
-  try {
-    // ZXing acquires the camera itself; this is the reliable path on iOS WebKit.
-    await reader.decodeFromConstraints(
-      {
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
-      },
-      els.video,
-      onResult
-    );
-  } catch (e) {
-    console.error('ZXing error', e);
-    if (state.scanning) {
-      stopScan();
-      setStatus(cameraErrorMessage(e), 'error');
+    const now = ts || Date.now();
+    if (now - lastDetect >= 160) {
+      lastDetect = now;
+      try {
+        const v = els.video;
+        if (v.readyState >= 2 && v.videoWidth && v.videoHeight) {
+          const roi = grabRoi(v);
+          try {
+            const luminance = new ZXing.HTMLCanvasElementLuminanceSource(roi.canvas);
+            const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminance));
+            const result = reader.decodeBitmap(bitmap);
+            if (result && result.getText) {
+              const pts = result.getResultPoints && result.getResultPoints();
+              if (pts && pts.length) {
+                drawBox(pts.map((p) => ({
+                  x: roi.ox + p.getX() / roi.scale,
+                  y: roi.oy + p.getY() / roi.scale,
+                })));
+              }
+              handleDetected(result.getText());
+            }
+          } catch (_) {
+            // NotFoundException is normal when no barcode is in view.
+            clearOverlay();
+          }
+        }
+      } catch (_) {}
     }
-  }
+    state.rafId = requestAnimationFrame(tick);
+  };
+  state.rafId = requestAnimationFrame(tick);
 }
 
 function loadScriptOnce(src, check) {
