@@ -736,9 +736,9 @@ function cameraErrorMessage(err) {
     return 'Kameralupa evättiin. Salli kamera selaimen asetuksista tai syötä koodi käsin.';
   }
   if (err && err.name === 'NotFoundError') {
-    return 'Kameraa ei löytynyt. Syötä viivakoodi käsin.';
+    return 'Kameraa ei löytynyt. Syötä koodi käsin.';
   }
-  return 'Kameraa ei voitu käynnistää. Syötä viivakoodi käsin.';
+  return 'Kameraa ei voitu käynnistää. Syötä koodi käsin.';
 }
 
 function releaseCamera() {
@@ -756,7 +756,7 @@ async function startScan() {
     return;
   }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setStatus('Selain ei tue kamerakäyttöä. Syötä viivakoodi käsin.', 'error');
+    setStatus('Selain ei tue kamerakäyttöä. Syötä koodi käsin.', 'error');
     return;
   }
 
@@ -1006,14 +1006,14 @@ async function startZxingLoop() {
     await loadScriptOnce('https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js', () => window.ZXing);
   } catch (e) {
     console.error(e);
-    setStatus('Skanneria ei voitu ladata. Syötä viivakoodi käsin.', 'error');
+    setStatus('Skanneria ei voitu ladata. Syötä koodi käsin.', 'error');
     stopScan();
     return;
   }
   if (!state.scanning) return;
   const ZXing = window.ZXing;
   if (!ZXing) {
-    setStatus('Skanneri ei ole käytettävissä. Syötä viivakoodi käsin.', 'error');
+    setStatus('Skanneri ei ole käytettävissä. Syötä koodi käsin.', 'error');
     stopScan();
     return;
   }
