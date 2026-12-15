@@ -1,0 +1,921 @@
+/**
+ * Ruokaskanneri - barcode scanner + nutrition/heart-health evaluation.
+ * Data source: Open Food Facts (https://world.openfoodfacts.org).
+ */
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  video: $('video'),
+  overlay: $('overlay'),
+  viewport: $('viewport'),
+  viewportIdle: $('viewportIdle'),
+  startBtn: $('startBtn'),
+  stopBtn: $('stopBtn'),
+  scanStatus: $('scanStatus'),
+  manualInput: $('manualInput'),
+  manualBtn: $('manualBtn'),
+  sampleChips: $('sampleChips'),
+  emptyState: $('emptyState'),
+  loadingState: $('loadingState'),
+  loadingText: $('loadingText'),
+  productCard: $('productCard'),
+  productImage: $('productImage'),
+  productImageFallback: $('productImageFallback'),
+  productBrand: $('productBrand'),
+  productName: $('productName'),
+  productCode: $('productCode'),
+  productTags: $('productTags'),
+  scoreRing: $('scoreRing'),
+  scoreValue: $('scoreValue'),
+  verdictBadge: $('verdictBadge'),
+  verdictTitle: $('verdictTitle'),
+  verdictText: $('verdictText'),
+  saltVal: $('saltVal'),
+  saltBar: $('saltBar'),
+  saltHint: $('saltHint'),
+  sugarVal: $('sugarVal'),
+  sugarBar: $('sugarBar'),
+  sugarHint: $('sugarHint'),
+  satVal: $('satVal'),
+  satBar: $('satBar'),
+  satHint: $('satHint'),
+  fiberVal: $('fiberVal'),
+  fiberBar: $('fiberBar'),
+  fiberHint: $('fiberHint'),
+  heartList: $('heartList'),
+  nutrientList: $('nutrientList'),
+  recommendationText: $('recommendationText'),
+  alternativesList: $('alternativesList'),
+  altStatus: $('altStatus'),
+  installBtn: $('installBtn'),
+};
+
+const state = {
+  stream: null,
+  scanning: false,
+  detector: null,
+  zxingReader: null,
+  zxingActive: false,
+  rafId: null,
+  lastCode: null,
+  lastScanAt: 0,
+  busy: false,
+  deferredPrompt: null,
+};
+
+const RING_C = 2 * Math.PI * 52; // 326.725...
+
+// ---------- Utilities ----------
+function setStatus(msg, kind) {
+  els.scanStatus.textContent = msg;
+  els.scanStatus.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+function normalizeBarcode(raw) {
+  if (!raw) return null;
+  const digits = String(raw).replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 14) return null;
+  return digits;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmt(n, digits = 1) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '–';
+  const v = Number(n);
+  if (Number.isNaN(v)) return '–';
+  return v.toLocaleString('fi-FI', { minimumFractionDigits: 0, maximumFractionDigits: digits });
+}
+
+function num(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function clamp(n, a, b) { return Math.min(b, Math.max(a, n)); }
+
+function pickName(product) {
+  const p = product || {};
+  return p.product_name_fi || p.product_name || p.product_name_en || p.generic_name_fi || p.generic_name || 'Tuntematon tuote';
+}
+
+function pickBrand(product) {
+  const b = (product && product.brands) || '';
+  return b.split(',')[0].trim();
+}
+
+// ---------- Nutrient extraction (per 100g) ----------
+function getNutrients(p) {
+  const n = (p && p.nutriments) || {};
+  // Open Food Facts: salt is in grams, sodium in grams; sugars/fat in grams.
+  let salt = num(n.salt_100g);
+  if (salt === null) {
+    const sodium = num(n.sodium_100g);
+    if (sodium !== null) salt = sodium * 2.5;
+  }
+  // sanity bounds
+  if (salt !== null && (salt < 0 || salt > 25)) salt = null;
+
+  let sugars = num(n.sugars_100g);
+  if (sugars !== null && (sugars < 0 || sugars > 100)) sugars = null;
+
+  let sat = num(n['saturated-fat_100g']);
+  if (sat === null) sat = num(n.saturated_fat_100g);
+  if (sat !== null && (sat < 0 || sat > 100)) sat = null;
+
+  let fiber = num(n.fiber_100g);
+  if (fiber !== null && (fiber < 0 || fiber > 60)) fiber = null;
+
+  let protein = num(n.proteins_100g);
+  if (protein !== null && (protein < 0 || protein > 100)) protein = null;
+
+  let fat = num(n.fat_100g);
+  if (fat !== null && (fat < 0 || fat > 100)) fat = null;
+
+  // energy: prefer kcal
+  let kcal = num(n['energy-kcal_100g']);
+  if (kcal === null) {
+    const kj = num(n.energy_100g);
+    if (kj !== null && (n.energy_100g_unit === 'kJ' || kj > 200)) kcal = kj / 4.184;
+  }
+  if (kcal !== null && (kcal < 0 || kcal > 950)) kcal = null;
+
+  return { salt, sugars, sat, fiber, protein, fat, kcal };
+}
+
+// ---------- Health evaluation (heart / cholesterol oriented) ----------
+// Thresholds per 100g inspired by common Finnish/Nordic front-of-pack guidance.
+const TH = {
+  salt:  { low: 0.3, high: 1.5 },   // g
+  sugar: { low: 5,   high: 22.5 },  // g (upper aligned to common "high" cut-off)
+  sat:   { low: 1.5, high: 5 },     // g
+  fiber: { good: 6,   ok: 3 },      // g
+};
+
+function levelFor(value, th, opts) {
+  // opts.inverted: higher is better (fiber)
+  if (value === null) return 'unknown';
+  if (opts && opts.inverted) {
+    if (value >= th.good) return 'good';
+    if (value >= th.ok) return 'ok';
+    return 'bad';
+  }
+  if (value <= th.low) return 'good';
+  if (value <= th.high) return 'ok';
+  return 'bad';
+}
+
+function scorePenalty(value, low, high, maxPenalty) {
+  if (value === null) return 0; // missing -> handled separately
+  if (value <= low) return 0;
+  if (value >= high) return maxPenalty;
+  const t = (value - low) / (high - low);
+  return t * maxPenalty;
+}
+
+function computeAssessment(product) {
+  const n = getNutrients(product);
+  const levels = {
+    salt: levelFor(n.salt, TH.salt),
+    sugar: levelFor(n.sugars, TH.sugar),
+    sat: levelFor(n.sat, TH.sat),
+    fiber: levelFor(n.fiber, TH.fiber, { inverted: true }),
+  };
+
+  // Score: start at 100, subtract penalties for negatives, add small fiber bonus.
+  let score = 100;
+  score -= scorePenalty(n.salt, TH.salt.low, TH.salt.high, 30);
+  score -= scorePenalty(n.sugars, TH.sugar.low, TH.sugar.high, 25);
+  score -= scorePenalty(n.sat, TH.sat.low, TH.sat.high, 30);
+  // fiber bonus
+  if (n.fiber !== null) {
+    if (n.fiber >= TH.fiber.good) score += 8;
+    else if (n.fiber >= TH.fiber.ok) score += 4;
+  }
+  // mild extra penalty for very salty+saturated combo
+  if (n.salt !== null && n.sat !== null && n.salt > 1.2 && n.sat > 4) score -= 5;
+
+  // missing data penalty (don't over-reward unknown products)
+  const missing = ['salt','sugars','sat'].filter(k => n[k] === null).length;
+  if (missing > 0) score -= missing * 4;
+
+  score = clamp(Math.round(score), 0, 100);
+
+  let grade, label, tone;
+  if (score >= 75) { grade = 'good'; label = 'Hyvä valinta'; tone = 'good'; }
+  else if (score >= 55) { grade = 'ok'; label = 'Kohtuullinen'; tone = 'ok'; }
+  else if (score >= 35) { grade = 'warn'; label = 'Silloin tällöin'; tone = 'warn'; }
+  else { grade = 'bad'; label = 'Suosi harvemmin'; tone = 'bad'; }
+
+  const heart = buildHeartAdvice(n, levels);
+  const nutrients = buildNutrientBullets(n, levels);
+  const recommendation = buildRecommendation(n, levels, grade, pickName(product));
+
+  return { n, levels, score, grade, label, tone, heart, nutrients, recommendation, missing };
+}
+
+function buildHeartAdvice(n, levels) {
+  const items = [];
+  // Salt
+  if (n.salt === null) items.push({ t: 'Suolaa ei ilmoitettu – vaikea arvioida verenpainevaikutusta.', c: 'warn' });
+  else if (levels.salt === 'good') items.push({ t: `Suolaa vähän (${fmt(n.salt)} g/100 g). Tukee normaalia verenpainetta.`, c: 'good' });
+  else if (levels.salt === 'ok') items.push({ t: `Suolaa kohtalaisesti (${fmt(n.salt)} g/100 g). Tarkkaile päivän kokonaismäärää.`, c: 'warn' });
+  else items.push({ t: `Paljon suolaa (${fmt(n.salt)} g/100 g). Voi kohottaa verenpainetta ja kuormittaa sydäntä.`, c: 'bad' });
+
+  // Saturated fat
+  if (n.sat === null) items.push({ t: 'Tyydyttynyttä rasvaa ei ilmoitettu – kolesterolivaikutus epäselvä.', c: 'warn' });
+  else if (levels.sat === 'good') items.push({ t: `Tyydyttynyttä rasvaa vähän (${fmt(n.sat)} g/100 g). Suotuisa LDL-kolesterolin kannalta.`, c: 'good' });
+  else if (levels.sat === 'ok') items.push({ t: `Tyydyttynyttä rasvaa kohtalaisesti (${fmt(n.sat)} g/100 g). Suosi useammin pehmeitä rasvoja.`, c: 'warn' });
+  else items.push({ t: `Paljon tyydyttynyttä rasvaa (${fmt(n.sat)} g/100 g). Voi nostaa LDL-kolesterolia.`, c: 'bad' });
+
+  // Fiber
+  if (n.fiber !== null) {
+    if (levels.fiber === 'good') items.push({ t: `Kuitua runsaasti (${fmt(n.fiber)} g/100 g). Kuidulla on kolesterolia alentava vaikutus.`, c: 'good' });
+    else if (levels.fiber === 'ok') items.push({ t: `Kuitua jonkin verran (${fmt(n.fiber)} g/100 g). Enemmän kuitua tukisi sydänterveyttä.`, c: 'warn' });
+    else items.push({ t: `Kuitua vähän (${fmt(n.fiber)} g/100 g). Valitse kuituisempi vaihtoehto, kun mahdollista.`, c: 'warn' });
+  }
+
+  // Sugar (indirect heart/metabolic)
+  if (n.sugars !== null && levels.sugar === 'bad') {
+    items.push({ t: `Sokeria paljon (${fmt(n.sugars)} g/100 g). Runsas sokeri voi heikentää sydänterveyttä epäsuorasti.`, c: 'bad' });
+  } else if (n.sugars !== null && levels.sugar === 'good') {
+    items.push({ t: `Sokeria vähän (${fmt(n.sugars)} g/100 g).`, c: 'good' });
+  }
+
+  return items.slice(0, 4);
+}
+
+function buildNutrientBullets(n, levels) {
+  const items = [];
+  items.push({ t: `Energia: ${n.kcal !== null ? fmt(n.kcal, 0) + ' kcal / 100 g' : 'ei tiedossa'}`, c: '' });
+  items.push({ t: `Rasva yhteensä: ${n.fat !== null ? fmt(n.fat) + ' g' : '–'} (tyydyttynyt ${n.sat !== null ? fmt(n.sat) + ' g' : '–'})`, c: levels.sat === 'bad' ? 'bad' : (levels.sat === 'ok' ? 'warn' : 'good') });
+  items.push({ t: `Sokerit: ${n.sugars !== null ? fmt(n.sugars) + ' g' : '–'}`, c: levels.sugar === 'bad' ? 'bad' : (levels.sugar === 'ok' ? 'warn' : 'good') });
+  items.push({ t: `Suola: ${n.salt !== null ? fmt(n.salt, 2) + ' g' : '–'}`, c: levels.salt === 'bad' ? 'bad' : (levels.salt === 'ok' ? 'warn' : 'good') });
+  items.push({ t: `Kuitu: ${n.fiber !== null ? fmt(n.fiber) + ' g' : '–'}${n.protein !== null ? ' · Proteiini: ' + fmt(n.protein) + ' g' : ''}`, c: levels.fiber === 'good' ? 'good' : '' });
+  return items;
+}
+
+function buildRecommendation(n, levels, grade, name) {
+  const tips = [];
+  if (levels.salt === 'bad') tips.push('valitse matalasuolaisempi vaihtoehto (alle 0,3 g suolaa / 100 g)');
+  if (levels.sat === 'bad') tips.push('vaihda pehmeämpään rasvaan tai vähärasvaisempaan vaihtoehtoon');
+  if (levels.sugar === 'bad') tips.push('suosi vähemmän sokeria sisältävää tuotetta');
+  if (levels.fiber === 'bad') tips.push('nosta kuitua valitsemalla täysjyvä- tai kuitulisätyn version');
+
+  if (grade === 'good') {
+    return `“${name}” sopii osaksi sydänystävällistä ruokavaliota. Kiinnitä silti huomio annoskokoon ja päivän kokonaisuuteen.`;
+  }
+  if (grade === 'ok') {
+    const tip = tips[0] ? ` Voit parantaa valintaa: ${tips[0]}.` : '';
+    return `Kohtuullinen valinta. Sopii silloin tällöin, mutta päivittäiseen käyttöön on parempiakin vaihtoehtoja.${tip}`;
+  }
+  if (grade === 'warn') {
+    const tipText = tips.slice(0, 2).join(' ja ');
+    return `Käytä kohtuudella.${tipText ? ' Parempi valinta: ' + tipText + '.' : ''} Katso alempaa saman kategorian suositukset.`;
+  }
+  return `Suosi tätä tuotetta harvemmin sydän- ja kolesteroliterveyden kannalta. ${tips.length ? 'Pyri: ' + tips.slice(0, 2).join('; ') + '.' : ''} Vaihtoehdot alla.`;
+}
+
+// ---------- Rendering ----------
+function showLoading(msg) {
+  els.emptyState.hidden = true;
+  els.productCard.hidden = true;
+  els.loadingText.textContent = msg || 'Haetaan tuotetietoja…';
+  els.loadingState.hidden = false;
+}
+
+function showEmpty() {
+  els.loadingState.hidden = true;
+  els.productCard.hidden = true;
+  els.emptyState.hidden = false;
+}
+
+function showProduct() {
+  els.emptyState.hidden = true;
+  els.loadingState.hidden = true;
+  els.productCard.hidden = false;
+}
+
+function setMeter(barEl, hintEl, value, low, high, opts) {
+  const inverted = opts && opts.inverted;
+  if (value === null) {
+    barEl.style.width = '0%';
+    barEl.className = 'meter-fill';
+    hintEl.textContent = 'Ei tietoa';
+    return 'unknown';
+  }
+  let pct, level, hint;
+  if (inverted) {
+    // fiber: more is better. show fill as "goodness" but color by level
+    pct = clamp((value / (high * 1.2)) * 100, 0, 100);
+    level = levelFor(value, { good: high, ok: low }, { inverted: true });
+    hint = level === 'good' ? 'Hyvä määrä' : (level === 'ok' ? 'Kohtalainen' : 'Lisää kuitua');
+  } else {
+    pct = clamp((value / (high * 1.3)) * 100, 4, 100);
+    level = levelFor(value, { low, high });
+    hint = level === 'good' ? 'Matala' : (level === 'ok' ? 'Kohtalainen' : 'Korkea');
+  }
+  barEl.style.width = pct.toFixed(0) + '%';
+  let cls = 'meter-fill';
+  if (inverted) {
+    cls += level === 'good' ? ' good' : (level === 'ok' ? ' warn' : ' bad');
+  } else {
+    cls += level === 'good' ? ' good' : (level === 'ok' ? ' warn' : ' bad');
+  }
+  barEl.className = cls;
+  hintEl.textContent = hint;
+  return level;
+}
+
+function renderProduct(product) {
+  const a = computeAssessment(product);
+  const n = a.n;
+
+  // image
+  const img = product.image_front_small_url || product.image_front_url || product.image_small_url || product.image_url || '';
+  if (img) {
+    els.productImage.src = img;
+    els.productImage.alt = pickName(product);
+    els.productImage.classList.add('show');
+    els.productImage.onerror = () => { els.productImage.classList.remove('show'); els.productImage.onerror = null; };
+  } else {
+    els.productImage.removeAttribute('src');
+    els.productImage.classList.remove('show');
+  }
+
+  els.productBrand.textContent = pickBrand(product) || 'Tuntematon merkki';
+  els.productName.textContent = pickName(product);
+  els.productCode.textContent = 'Viivakoodi: ' + (product.code || '–');
+
+  // tags
+  const tags = [];
+  const nova = product.nova_group;
+  if (nova) {
+    const novaLabel = {1:'Nova 1: Jalostamaton',2:'Nova 2: Jalostettu ainesosa',3:'Nova 3: Jalostettu',4:'Nova 4: Ultrajalostettu'}[nova] || ('Nova ' + nova);
+    const novaClass = nova >= 4 ? 'bad' : (nova === 3 ? 'warn' : 'good');
+    tags.push({ text: novaLabel, cls: novaClass });
+  }
+  const nutri = (product.nutriscore_grade || '').toUpperCase();
+  if (nutri && 'ABCDE'.includes(nutri)) {
+    const nutriClass = (nutri === 'A' || nutri === 'B') ? 'good' : (nutri === 'C' ? 'warn' : 'bad');
+    tags.push({ text: 'Nutri-Score ' + nutri, cls: nutriClass });
+  }
+  // high-level flags
+  if (a.levels.salt === 'bad') tags.push({ text: 'Paljon suolaa', cls: 'bad' });
+  if (a.levels.sat === 'bad') tags.push({ text: 'Kova rasva', cls: 'bad' });
+  if (a.levels.sugar === 'bad') tags.push({ text: 'Paljon sokeria', cls: 'bad' });
+  if (a.levels.fiber === 'good') tags.push({ text: 'Kuitupitoinen', cls: 'good' });
+  els.productTags.innerHTML = tags.slice(0, 4).map(t => `<span class="tag ${t.cls || ''}">${escapeHtml(t.text)}</span>`).join('');
+
+  // score ring
+  els.scoreValue.textContent = String(a.score);
+  const offset = RING_C - (a.score / 100) * RING_C;
+  els.scoreRing.style.strokeDashoffset = String(offset);
+  const ringColor = a.grade === 'good' ? '#1f9d55' : a.grade === 'ok' ? '#7a9a2f' : a.grade === 'warn' ? '#d97706' : '#dc4a4a';
+  els.scoreRing.style.stroke = ringColor;
+
+  // verdict
+  els.verdictBadge.textContent = a.label;
+  els.verdictBadge.className = 'verdict-badge ' + a.tone;
+  els.verdictTitle.textContent = a.grade === 'good' ? 'Sydänystävällisempi valinta' : a.grade === 'ok' ? 'Ihan ok, mutta ei paras mahdollinen' : a.grade === 'warn' ? 'Pidä tämä satunnaisena' : 'Kuormittaa helpommin sydäntä';
+  els.verdictText.textContent = a.recommendation;
+
+  // meters
+  els.saltVal.textContent = n.salt !== null ? fmt(n.salt, 2) + ' g' : '–';
+  setMeter(els.saltBar, els.saltHint, n.salt, TH.salt.low, TH.salt.high);
+
+  els.sugarVal.textContent = n.sugars !== null ? fmt(n.sugars) + ' g' : '–';
+  setMeter(els.sugarBar, els.sugarHint, n.sugars, TH.sugar.low, TH.sugar.high);
+
+  els.satVal.textContent = n.sat !== null ? fmt(n.sat) + ' g' : '–';
+  setMeter(els.satBar, els.satHint, n.sat, TH.sat.low, TH.sat.high);
+
+  els.fiberVal.textContent = n.fiber !== null ? fmt(n.fiber) + ' g' : '–';
+  setMeter(els.fiberBar, els.fiberHint, n.fiber, TH.fiber.ok, TH.fiber.good, { inverted: true });
+
+  // lists
+  els.heartList.innerHTML = a.heart.map(i => `<li class="${i.c || ''}">${escapeHtml(i.t)}</li>`).join('');
+  els.nutrientList.innerHTML = a.nutrients.map(i => `<li class="${i.c || ''}">${escapeHtml(i.t)}</li>`).join('');
+
+  els.recommendationText.textContent = a.recommendation;
+
+  showProduct();
+}
+
+function renderAlternatives(items, currentCode) {
+  if (!items || items.length === 0) {
+    els.alternativesList.innerHTML = '<p class="muted">Ei löytynyt vertailukelpoisia vaihtoehtoja tästä kategoriasta.</p>';
+    els.altStatus.textContent = '';
+    return;
+  }
+  const filtered = items.filter(p => p && p.code && p.code !== currentCode).slice(0, 6);
+  if (filtered.length === 0) {
+    els.alternativesList.innerHTML = '<p class="muted">Ei muita vaihtoehtoja löytynyt.</p>';
+    els.altStatus.textContent = '';
+    return;
+  }
+  els.altStatus.textContent = filtered.length + ' ehdotusta';
+  els.alternativesList.innerHTML = filtered.map(p => {
+    const a = computeAssessment(p);
+    const name = escapeHtml(pickName(p));
+    const brand = escapeHtml(pickBrand(p) || '');
+    const img = p.image_front_small_url || p.image_front_url || '';
+    const scoreClass = a.grade === 'good' ? 'good' : a.grade === 'ok' ? 'ok' : a.grade === 'warn' ? 'warn' : 'bad';
+    const code = escapeHtml(p.code);
+    const imgHtml = img
+      ? `<img class="alt-img" src="${escapeHtml(img)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      : `<div class="alt-img placeholder" aria-hidden="true">▦</div>`;
+    return `
+      <article class="alt-card">
+        ${imgHtml}
+        <div class="alt-body">
+          <p class="alt-name" title="${name}">${name}</p>
+          <p class="alt-meta">${brand || 'Tuntematon merkki'}</p>
+          <div class="alt-foot">
+            <span class="alt-score ${scoreClass}">Pisteet ${a.score}/100</span>
+            <button class="alt-pick" data-code="${code}" type="button">Näytä</button>
+          </div>
+        </div>
+      </article>`;
+  }).join('');
+}
+
+// ---------- Open Food Facts API ----------
+const OFF_BASE = 'https://world.openfoodfacts.org';
+const PRODUCT_FIELDS = [
+  'code','product_name','product_name_fi','product_name_en','generic_name','generic_name_fi',
+  'brands','image_front_small_url','image_front_url','image_small_url','image_url',
+  'nutriments','nutriscore_grade','nova_group','categories_tags','categories_tags_fi',
+  'lang','compared_to_category'
+].join(',');
+
+async function fetchProduct(barcode) {
+  const url = `${OFF_BASE}/api/v2/product/${encodeURIComponent(barcode)}.json?fields=${encodeURIComponent(PRODUCT_FIELDS)}`;
+  const res = await fetch(url, {
+    headers: { 'Accept': 'application/json' },
+  });
+  if (!res.ok) throw new Error('Verkkovirhe (' + res.status + ')');
+  const data = await res.json();
+  if (!data || data.status !== 1 || !data.product) return null;
+  return data.product;
+}
+
+function hasEnoughNutrition(product) {
+  const n = getNutrients(product);
+  let known = 0;
+  if (n.salt !== null) known++;
+  if (n.sugars !== null) known++;
+  if (n.sat !== null) known++;
+  if (n.fiber !== null) known++;
+  if (n.kcal !== null) known++;
+  return known >= 2;
+}
+
+async function fetchAlternatives(product) {
+  const tags = (product.categories_tags || []).filter(t => typeof t === 'string');
+  // prefer a specific category (longer tag usually = more specific), skip very generic ones
+  const skip = new Set(['en:plant-based-foods-and-beverages','en:plant-based-foods','en:beverages','en:snacks','en:groceries','fi:elintarvikkeet']);
+  const specific = tags.filter(t => !skip.has(t));
+  const pick = (specific.length ? specific : tags).slice(-1)[0] || (specific[0] || tags[tags.length - 1]);
+  if (!pick) return [];
+
+  // Search within category, prefer Finnish market, sorted by nutriscore
+  const params = new URLSearchParams({
+    action: 'process',
+    tagtype_0: 'categories',
+    tag_contains_0: 'contains',
+    tag_0: pick,
+    tagtype_1: 'countries',
+    tag_contains_1: 'contains',
+    tag_1: 'finland',
+    sort_by: 'nutriscore_score',
+    page_size: '24',
+    page: '1',
+    json: '1',
+    fields: PRODUCT_FIELDS,
+  });
+  const url = `${OFF_BASE}/cgi/search.pl?${params.toString()}`;
+  const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+  if (!res.ok) return [];
+  const data = await res.json();
+  const products = (data && data.products) || [];
+
+  // score and keep better or comparable ones with enough data
+  const currentScore = computeAssessment(product).score;
+  const candidates = products
+    .filter(p => p && p.code && p.code !== product.code)
+    .filter(p => pickName(p) !== 'Tuntematon tuote')
+    .filter(hasEnoughNutrition)
+    .map(p => ({ p, score: computeAssessment(p).score }))
+    .filter(x => x.score >= currentScore - 5) // show better or near-equal
+    .sort((a, b) => b.score - a.score);
+
+  // Deduplicate by name+brand
+  const seen = new Set();
+  const out = [];
+  for (const c of candidates) {
+    const key = (pickBrand(c.p) + '|' + pickName(c.p)).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c.p);
+    if (out.length >= 6) break;
+  }
+  // If nothing better found, still show top in category (excluding current)
+  if (out.length === 0) {
+    for (const c of candidates.sort((a,b)=>b.score-a.score)) {
+      const key = (pickBrand(c.p) + '|' + pickName(c.p)).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(c.p);
+      if (out.length >= 4) break;
+    }
+  }
+  return out;
+}
+
+// ---------- Orchestration ----------
+async function lookupBarcode(raw) {
+  const code = normalizeBarcode(raw);
+  if (!code) {
+    setStatus('Tarkista viivakoodi: syötä 8–14 numeroa.', 'error');
+    return;
+  }
+  if (state.busy && code === state.lastCode) return;
+  state.busy = true;
+  state.lastCode = code;
+  els.manualInput.value = code;
+  setStatus('Haetaan tuotetta ' + code + '…');
+  showLoading('Haetaan tuotetietoja…');
+  els.alternativesList.innerHTML = '<p class="muted">Haetaan vaihtoehtoja…</p>';
+  els.altStatus.textContent = '';
+
+  try {
+    const product = await fetchProduct(code);
+    if (!product) {
+      showEmpty();
+      els.alternativesList.innerHTML = '<p class="muted">Tuotetta ei löytynyt.</p>';
+      setStatus('Tuotetta ei löytynyt Open Food Facts -tietokannasta. Kokeile toista pakkausta tai syötä koodi käsin.', 'error');
+      return;
+    }
+    renderProduct(product);
+    const missing = ['salt','sugars','sat'].filter(k => getNutrients(product)[k] === null).length;
+    if (!hasEnoughNutrition(product)) {
+      setStatus('Tuote löytyi, mutta ravintoarvot ovat puutteelliset. Arvio on epätarkka.', 'error');
+    } else {
+      setStatus('Tuote tunnistettu.', 'ok');
+    }
+
+    // Alternatives (async, non-blocking for main result)
+    els.altStatus.textContent = 'haetaan…';
+    try {
+      const alts = await fetchAlternatives(product);
+      renderAlternatives(alts, product.code);
+    } catch (e) {
+      console.warn('Alternatives fetch failed', e);
+      els.alternativesList.innerHTML = '<p class="muted">Vaihtoehtojen haku ei onnistunut just nyt.</p>';
+      els.altStatus.textContent = '';
+    }
+  } catch (err) {
+    console.error(err);
+    showEmpty();
+    els.alternativesList.innerHTML = '<p class="muted">Vaihtoehtoja ei voitu hakea.</p>';
+    setStatus('Haku epäonnistui. Tarkista verkkoyhteys ja yritä uudelleen.', 'error');
+  } finally {
+    state.busy = false;
+  }
+}
+
+// ---------- Scanner ----------
+function isSecureContextOk() {
+  return window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+}
+
+async function startScan() {
+  if (state.scanning) return;
+  if (!isSecureContextOk()) {
+    setStatus('Kamera vaatii suojatun yhteyden (HTTPS). Avaa sivu HTTPS-osoitteesta.', 'error');
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus('Selain ei tue kamerakäyttöä. Syötä viivakoodi käsin.', 'error');
+    return;
+  }
+
+  try {
+    setStatus('Käynnistetään kameraa…');
+    const constraints = {
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    };
+    state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+    els.video.srcObject = state.stream;
+    await els.video.play();
+
+    state.scanning = true;
+    els.viewport.classList.add('live', 'scanning');
+    els.startBtn.disabled = true;
+    els.stopBtn.disabled = false;
+    setStatus('Skannaa viivakoodi kameralla…');
+
+    if ('BarcodeDetector' in window) {
+      const formats = await getSupportedBarcodeFormats();
+      state.detector = new window.BarcodeDetector({ formats });
+      startNativeLoop();
+    } else {
+      await startZxingLoop();
+    }
+  } catch (err) {
+    console.error(err);
+    stopScan();
+    const msg = (err && err.name === 'NotAllowedError')
+      ? 'Kameralupa evättiin. Salli kamera selaimen asetuksista tai syötä koodi käsin.'
+      : (err && err.name === 'NotFoundError')
+        ? 'Kameraa ei löytynyt. Syötä viivakoodi käsin.'
+        : 'Kameraa ei voitu käynnistää. Syötä viivakoodi käsin.';
+    setStatus(msg, 'error');
+  }
+}
+
+function stopScan() {
+  state.scanning = false;
+  if (state.rafId) {
+    cancelAnimationFrame(state.rafId);
+    state.rafId = null;
+  }
+  if (state.zxingActive && state.zxingReader) {
+    try { state.zxingReader.reset(); } catch (_) {}
+    state.zxingActive = false;
+  }
+  if (state.stream) {
+    for (const t of state.stream.getTracks()) t.stop();
+    state.stream = null;
+  }
+  els.video.srcObject = null;
+  els.viewport.classList.remove('live', 'scanning');
+  els.startBtn.disabled = false;
+  els.stopBtn.disabled = true;
+  clearOverlay();
+  if (els.scanStatus.textContent.indexOf('Käynnistetään') === 0 || els.scanStatus.textContent.indexOf('Skannaa') === 0) {
+    setStatus('Skannaus pysäytetty.');
+  }
+}
+
+async function getSupportedBarcodeFormats() {
+  const wanted = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+  if (window.BarcodeDetector && typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+    try {
+      const supported = await window.BarcodeDetector.getSupportedFormats();
+      const filtered = wanted.filter(f => supported.includes(f));
+      return filtered.length ? filtered : supported;
+    } catch (_) { /* fall through */ }
+  }
+  return wanted;
+}
+
+function handleDetected(rawValue) {
+  const code = normalizeBarcode(rawValue);
+  if (!code) return;
+  const now = Date.now();
+  if (code === state.lastCode && (now - state.lastScanAt) < 4000) return;
+  if (state.busy) return;
+  state.lastScanAt = now;
+  // small haptic feedback on supported devices
+  if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {}
+  setStatus('Koodi tunnistettu: ' + code, 'ok');
+  lookupBarcode(code);
+}
+
+function clearOverlay() {
+  const c = els.overlay;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, c.width || 0, c.height || 0);
+}
+
+function drawBox(points) {
+  const c = els.overlay;
+  const v = els.video;
+  if (!c || !v || !v.videoWidth) return;
+  const w = v.clientWidth;
+  const h = v.clientHeight;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  if (!points || points.length < 2) return;
+  const sx = w / v.videoWidth;
+  const sy = h / v.videoHeight;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x * sx, points[0].y * sy);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x * sx, points[i].y * sy);
+  ctx.closePath();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#4ade80';
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(74, 222, 128, 0.12)';
+  ctx.fill();
+}
+
+function startNativeLoop() {
+  const tick = async () => {
+    if (!state.scanning) return;
+    try {
+      if (els.video.readyState >= 2) {
+        const barcodes = await state.detector.detect(els.video);
+        if (barcodes && barcodes.length > 0) {
+          const b = barcodes[0];
+          if (b.cornerPoints && b.cornerPoints.length) drawBox(b.cornerPoints);
+          if (b.rawValue) handleDetected(b.rawValue);
+        } else {
+          // fade overlay
+          const ctx = els.overlay.getContext('2d');
+          if (ctx && els.overlay.width) ctx.clearRect(0, 0, els.overlay.width, els.overlay.height);
+        }
+      }
+    } catch (err) {
+      // Some frames throw; ignore and continue
+      // console.debug('detect error', err);
+    }
+    state.rafId = requestAnimationFrame(tick);
+  };
+  state.rafId = requestAnimationFrame(tick);
+}
+
+async function startZxingLoop() {
+  // Lazy-load ZXing as a fallback for browsers without BarcodeDetector (e.g. Safari/iOS)
+  setStatus('Ladataan skanneria…');
+  try {
+    await loadScriptOnce('https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js', () => window.ZXing);
+  } catch (e) {
+    console.error(e);
+    setStatus('Skanneria ei voitu ladata. Syötä viivakoodi käsin.', 'error');
+    // keep camera on? not useful without decoder
+    stopScan();
+    return;
+  }
+  if (!state.scanning) return;
+  const ZXing = window.ZXing;
+  if (!ZXing) {
+    setStatus('Skanneri ei ole käytettävissä. Syötä viivakoodi käsin.', 'error');
+    stopScan();
+    return;
+  }
+  const hints = new Map();
+  const formats = [
+    ZXing.BarcodeFormat.EAN_13,
+    ZXing.BarcodeFormat.EAN_8,
+    ZXing.BarcodeFormat.UPC_A,
+    ZXing.BarcodeFormat.UPC_E,
+    ZXing.BarcodeFormat.CODE_128,
+    ZXing.BarcodeFormat.CODE_39,
+    ZXing.BarcodeFormat.ITF,
+  ];
+  hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
+  hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+
+  const reader = new ZXing.BrowserMultiFormatReader(hints, 250);
+  state.zxingReader = reader;
+  state.zxingActive = true;
+  setStatus('Skannaa viivakoodi kameralla…');
+  try {
+    await reader.decodeFromVideoDevice(null, els.video, (result, err) => {
+      if (!state.scanning) return;
+      if (result && result.getText) {
+        handleDetected(result.getText());
+      }
+      // err is normal when no code found in frame; ignore
+    });
+  } catch (e) {
+    console.error('ZXing error', e);
+    if (state.scanning) setStatus('Skannaus keskeytyi. Yritä uudelleen tai syötä koodi käsin.', 'error');
+  }
+}
+
+function loadScriptOnce(src, check) {
+  return new Promise((resolve, reject) => {
+    if (check && check()) return resolve();
+    const existing = Array.from(document.scripts).find(s => s.src === src);
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error('Script load failed')));
+      // if already loaded
+      if (check && check()) return resolve();
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Script load failed: ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+// ---------- UI wiring ----------
+function wireUI() {
+  els.startBtn.addEventListener('click', startScan);
+  els.stopBtn.addEventListener('click', () => { stopScan(); setStatus('Skannaus pysäytetty.'); });
+
+  els.manualBtn.addEventListener('click', () => {
+    lookupBarcode(els.manualInput.value);
+  });
+  els.manualInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      lookupBarcode(els.manualInput.value);
+    }
+  });
+  // clean non-digits gently (allow paste with spaces)
+  els.manualInput.addEventListener('input', () => {
+    const cleaned = els.manualInput.value.replace(/[^\d ]/g, '');
+    if (cleaned !== els.manualInput.value) els.manualInput.value = cleaned;
+  });
+
+  els.sampleChips.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-code]');
+    if (!btn) return;
+    const code = btn.getAttribute('data-code');
+    els.manualInput.value = code;
+    lookupBarcode(code);
+  });
+
+  // Delegate alternative "Näytä" clicks
+  els.alternativesList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-code]');
+    if (!btn) return;
+    const code = btn.getAttribute('data-code');
+    if (!code) return;
+    els.manualInput.value = code;
+    lookupBarcode(code);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // PWA install
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredPrompt = e;
+    els.installBtn.hidden = false;
+  });
+  els.installBtn.addEventListener('click', async () => {
+    if (!state.deferredPrompt) return;
+    state.deferredPrompt.prompt();
+    try { await state.deferredPrompt.userChoice; } catch (_) {}
+    state.deferredPrompt = null;
+    els.installBtn.hidden = true;
+  });
+  window.addEventListener('appinstalled', () => {
+    state.deferredPrompt = null;
+    els.installBtn.hidden = true;
+  });
+
+  // Stop camera when page hidden to save battery
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.scanning) {
+      stopScan();
+      setStatus('Skannaus pysäytetty (sivu taustalla).');
+    }
+  });
+}
+
+// ---------- Service worker ----------
+function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  // Only register when served over http(s) (not file://)
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('SW registration failed', err);
+    });
+  });
+}
+
+// ---------- Init ----------
+function init() {
+  wireUI();
+  registerSW();
+  // If launched with ?code=...
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  if (code) {
+    els.manualInput.value = code;
+    lookupBarcode(code);
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
