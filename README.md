@@ -1,6 +1,6 @@
 # Ruokaskanneri
 
-PWA-sovellus suomalaisten elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
+Selainpohjainen sovellus elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
 
 **Versio:** 0.1.0
 
