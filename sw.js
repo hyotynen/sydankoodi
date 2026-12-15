@@ -1,5 +1,5 @@
 /* Simple offline-first shell cache for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v0.1.0';
+const CACHE_NAME = 'ruokaskanneri-v0.1.0b';
 const PRECACHE = [
   './',
   './index.html',

@@ -566,7 +566,7 @@ async function lookupBarcode(raw) {
     if (!product) {
       showEmpty();
       els.alternativesList.innerHTML = '<p class="muted">Tuotetta ei löytynyt.</p>';
-      setStatus('Tuotetta ei löytynyt Open Food Facts -tietokannasta. Kokeile toista pakkausta tai syötä koodi käsin.', 'error');
+      setStatus('Tuotetta ei löytynyt.', 'error');
       return;
     }
     renderProduct(product);
@@ -590,8 +590,9 @@ async function lookupBarcode(raw) {
   } catch (err) {
     console.error(err);
     showEmpty();
-    els.alternativesList.innerHTML = '<p class="muted">Vaihtoehtoja ei voitu hakea.</p>';
-    setStatus('Haku epäonnistui. Tarkista verkkoyhteys ja yritä uudelleen.', 'error');
+    els.manualInput.value = code;
+    els.alternativesList.innerHTML = '<p class="muted">Tuotetta ei löytynyt.</p>';
+    setStatus('Tuotetta ei löytynyt.', 'error');
   } finally {
     state.busy = false;
   }
@@ -865,14 +866,7 @@ function wireUI() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  // PWA install (Android/Chrome install prompt; iOS gets manual instructions)
-  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  if (isIos && !isStandalone) {
-    els.installBtn.hidden = false;
-    els.installBtn.textContent = 'Asenna';
-  }
-
+  // PWA install (Android/Chrome install prompt; hidden on iOS)
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredPrompt = e;
@@ -881,17 +875,12 @@ function wireUI() {
     els.installBtn.textContent = 'Asenna sovellus';
   });
   els.installBtn.addEventListener('click', async () => {
-    if (state.deferredPrompt) {
-      state.deferredPrompt.prompt();
-      try { await state.deferredPrompt.userChoice; } catch (_) {}
-      state.deferredPrompt = null;
-      state.installAvailable = false;
-      els.installBtn.hidden = true;
-      return;
-    }
-    if (isIos && !isStandalone) {
-      setStatus('iPhone: napauta Jaa-painiketta ja valitse "Lisää Koti-valikkoon".');
-    }
+    if (!state.deferredPrompt) return;
+    state.deferredPrompt.prompt();
+    try { await state.deferredPrompt.userChoice; } catch (_) {}
+    state.deferredPrompt = null;
+    state.installAvailable = false;
+    els.installBtn.hidden = true;
   });
   window.addEventListener('appinstalled', () => {
     state.deferredPrompt = null;
