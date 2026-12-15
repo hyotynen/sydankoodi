@@ -616,23 +616,35 @@ async function startScan() {
 
   try {
     setStatus('Käynnistetään kameraa…');
-    const constraints = {
-      audio: false,
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
+    const videoConstraints = {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
     };
+    if (navigator.mediaDevices.getSupportedConstraints && navigator.mediaDevices.getSupportedConstraints().focusMode) {
+      videoConstraints.focusMode = 'continuous';
+    }
+    const constraints = { audio: false, video: videoConstraints };
     state.stream = await navigator.mediaDevices.getUserMedia(constraints);
     els.video.srcObject = state.stream;
     await els.video.play();
+
+    // Ask for continuous autofocus where supported (helps a lot with barcodes).
+    const track = state.stream.getVideoTracks()[0];
+    if (track && track.getCapabilities) {
+      try {
+        const caps = track.getCapabilities();
+        if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+          await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        }
+      } catch (_) {}
+    }
 
     state.scanning = true;
     els.viewport.classList.add('live', 'scanning');
     els.startBtn.disabled = true;
     els.stopBtn.disabled = false;
-    setStatus('Skannaa viivakoodi kameralla…');
+    setStatus('Pidä viivakoodi kehyksessä…');
 
     if ('BarcodeDetector' in window) {
       const formats = await getSupportedBarcodeFormats();
@@ -732,25 +744,71 @@ function drawBox(points) {
   ctx.fill();
 }
 
+let roiCanvas = null;
+const ROI = { x0: 0.10, x1: 0.90, y0: 0.22, y1: 0.78 };
+
+function getRoiCanvas() {
+  if (!roiCanvas) roiCanvas = document.createElement('canvas');
+  return roiCanvas;
+}
+
 function startNativeLoop() {
-  const tick = async () => {
+  let lastDetect = 0;
+  let detectErrors = 0;
+
+  const tick = async (ts) => {
     if (!state.scanning) return;
     try {
-      if (els.video.readyState >= 2) {
-        const barcodes = await state.detector.detect(els.video);
-        if (barcodes && barcodes.length > 0) {
-          const b = barcodes[0];
-          if (b.cornerPoints && b.cornerPoints.length) drawBox(b.cornerPoints);
-          if (b.rawValue) handleDetected(b.rawValue);
-        } else {
-          // fade overlay
-          const ctx = els.overlay.getContext('2d');
-          if (ctx && els.overlay.width) ctx.clearRect(0, 0, els.overlay.width, els.overlay.height);
+      const v = els.video;
+      if (v.readyState >= 2 && v.videoWidth && v.videoHeight) {
+        if (ts - lastDetect >= 160) {
+          lastDetect = ts;
+          const vw = v.videoWidth;
+          const vh = v.videoHeight;
+          const sx = Math.round(vw * ROI.x0);
+          const sy = Math.round(vh * ROI.y0);
+          const sw = Math.max(1, Math.round(vw * (ROI.x1 - ROI.x0)));
+          const sh = Math.max(1, Math.round(vh * (ROI.y1 - ROI.y0)));
+
+          // Crop to the guide frame and downscale a little for speed.
+          const canvas = getRoiCanvas();
+          const scale = Math.min(1, 1100 / sw);
+          const cw = Math.max(1, Math.round(sw * scale));
+          const ch = Math.max(1, Math.round(sh * scale));
+          if (canvas.width !== cw || canvas.height !== ch) {
+            canvas.width = cw;
+            canvas.height = ch;
+          }
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(v, sx, sy, sw, sh, 0, 0, cw, ch);
+
+          const barcodes = await state.detector.detect(canvas);
+          detectErrors = 0;
+          if (barcodes && barcodes.length > 0) {
+            const b = barcodes[0];
+            if (b.cornerPoints && b.cornerPoints.length) {
+              const mapped = b.cornerPoints.map((p) => ({
+                x: sx + p.x / scale,
+                y: sy + p.y / scale,
+              }));
+              drawBox(mapped);
+            }
+            if (b.rawValue) handleDetected(b.rawValue);
+          } else {
+            clearOverlay();
+          }
         }
       }
     } catch (err) {
-      // Some frames throw; ignore and continue
-      // console.debug('detect error', err);
+      detectErrors++;
+      // If the native detector keeps failing, fall back to ZXing.
+      if (detectErrors >= 5) {
+        console.warn('BarcodeDetector failed repeatedly, switching to ZXing', err);
+        if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
+        state.detector = null;
+        startZxingLoop();
+        return;
+      }
     }
     state.rafId = requestAnimationFrame(tick);
   };
@@ -789,12 +847,13 @@ async function startZxingLoop() {
   hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, formats);
   hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
 
-  const reader = new ZXing.BrowserMultiFormatReader(hints, 250);
+  const reader = new ZXing.BrowserMultiFormatReader(hints, 120);
   state.zxingReader = reader;
   state.zxingActive = true;
-  setStatus('Skannaa viivakoodi kameralla…');
+  setStatus('Pidä viivakoodi kehyksessä…');
   try {
-    await reader.decodeFromVideoDevice(null, els.video, (result, err) => {
+    // Reuse the already-open camera stream instead of opening a second one.
+    await reader.decodeFromVideoElement(els.video, (result, err) => {
       if (!state.scanning) return;
       if (result && result.getText) {
         handleDetected(result.getText());
