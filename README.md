@@ -5,7 +5,7 @@ PWA-sovellus suomalaisten ruokapakettien viivakoodien skannaamiseen. Sovellus ha
 ## Live-versio
 
 <!-- Korvaa alla oleva linkki oman GitHub Pages -osoitteesi kanssa julkaistun version jälkeen -->
-- Live: `https://<github-kayttaja>.github.io/ruokaskanneri/`
+- Live: `https://hyotynen.github.io/ruokaskanneri/`
 
 ## Mitä sovellus tekee
 
