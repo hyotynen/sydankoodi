@@ -603,6 +603,24 @@ function isSecureContextOk() {
   return window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 }
 
+function cameraErrorMessage(err) {
+  if (err && err.name === 'NotAllowedError') {
+    return 'Kameralupa evättiin. Salli kamera selaimen asetuksista tai syötä koodi käsin.';
+  }
+  if (err && err.name === 'NotFoundError') {
+    return 'Kameraa ei löytynyt. Syötä viivakoodi käsin.';
+  }
+  return 'Kameraa ei voitu käynnistää. Syötä viivakoodi käsin.';
+}
+
+function releaseCamera() {
+  if (state.stream) {
+    try { state.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    state.stream = null;
+  }
+  try { els.video.srcObject = null; } catch (_) {}
+}
+
 async function startScan() {
   if (state.scanning) return;
   if (!isSecureContextOk()) {
@@ -614,14 +632,34 @@ async function startScan() {
     return;
   }
 
+  const hasNativeDetector = 'BarcodeDetector' in window;
+
+  // Browsers without BarcodeDetector (iOS WebKit): let ZXing own the camera.
+  if (!hasNativeDetector) {
+    state.scanning = true;
+    els.viewport.classList.add('live', 'scanning');
+    els.startBtn.disabled = true;
+    els.stopBtn.disabled = false;
+    try {
+      await startZxingLoop();
+    } catch (err) {
+      console.error(err);
+      stopScan();
+      setStatus(cameraErrorMessage(err), 'error');
+    }
+    return;
+  }
+
   try {
     setStatus('Käynnistetään kameraa…');
-    const videoConstraints = {
-      facingMode: { ideal: 'environment' },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+    const constraints = {
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
     };
-    const constraints = { audio: false, video: videoConstraints };
     state.stream = await navigator.mediaDevices.getUserMedia(constraints);
     els.video.srcObject = state.stream;
     await els.video.play();
@@ -643,28 +681,20 @@ async function startScan() {
     els.stopBtn.disabled = false;
     setStatus('Pidä viivakoodi kehyksessä…');
 
-    if ('BarcodeDetector' in window) {
-      try {
-        const formats = await getSupportedBarcodeFormats();
-        state.detector = new window.BarcodeDetector({ formats });
-        startNativeLoop();
-      } catch (e) {
-        console.warn('BarcodeDetector unavailable, using ZXing', e);
-        state.detector = null;
-        await startZxingLoop();
-      }
-    } else {
+    try {
+      const formats = await getSupportedBarcodeFormats();
+      state.detector = new window.BarcodeDetector({ formats });
+      startNativeLoop();
+    } catch (e) {
+      console.warn('BarcodeDetector unavailable, using ZXing', e);
+      state.detector = null;
+      releaseCamera();
       await startZxingLoop();
     }
   } catch (err) {
     console.error(err);
     stopScan();
-    const msg = (err && err.name === 'NotAllowedError')
-      ? 'Kameralupa evättiin. Salli kamera selaimen asetuksista tai syötä koodi käsin.'
-      : (err && err.name === 'NotFoundError')
-        ? 'Kameraa ei löytynyt. Syötä viivakoodi käsin.'
-        : 'Kameraa ei voitu käynnistää. Syötä viivakoodi käsin.';
-    setStatus(msg, 'error');
+    setStatus(cameraErrorMessage(err), 'error');
   }
 }
 
@@ -678,11 +708,7 @@ function stopScan() {
     try { state.zxingReader.reset(); } catch (_) {}
     state.zxingActive = false;
   }
-  if (state.stream) {
-    for (const t of state.stream.getTracks()) t.stop();
-    state.stream = null;
-  }
-  els.video.srcObject = null;
+  releaseCamera();
   els.viewport.classList.remove('live', 'scanning');
   els.startBtn.disabled = false;
   els.stopBtn.disabled = true;
@@ -823,6 +849,7 @@ function startNativeLoop() {
         console.warn('BarcodeDetector failed repeatedly, switching to ZXing', err);
         if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
         state.detector = null;
+        releaseCamera();
         startZxingLoop();
         return;
       }
@@ -876,16 +903,23 @@ async function startZxingLoop() {
   };
 
   try {
-    // Reuse the already-open camera stream instead of opening a second one.
-    await reader.decodeFromVideoElement(els.video, onResult);
+    // ZXing acquires the camera itself; this is the reliable path on iOS WebKit.
+    await reader.decodeFromConstraints(
+      {
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+      },
+      els.video,
+      onResult
+    );
   } catch (e) {
-    console.warn('ZXing video element decode failed, retrying with device stream', e);
-    try { reader.reset(); } catch (_) {}
-    try {
-      await reader.decodeFromVideoDevice(null, els.video, onResult);
-    } catch (e2) {
-      console.error('ZXing error', e2);
-      if (state.scanning) setStatus('Skannaus keskeytyi. Yritä uudelleen tai syötä koodi käsin.', 'error');
+    console.error('ZXing error', e);
+    if (state.scanning) {
+      stopScan();
+      setStatus(cameraErrorMessage(e), 'error');
     }
   }
 }

@@ -1,15 +1,15 @@
 /* Offline shell cache with automatic update for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v0.1.0e';
-const ASSET_VERSION = '20261215d';
+const CACHE_NAME = 'ruokaskanneri-v0.1.0f';
+const ASSET_VERSION = '20261215e';
 const PRECACHE = [
   './',
   './index.html',
   './styles.css?v=' + ASSET_VERSION,
   './app.js?v=' + ASSET_VERSION,
   './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/icon-192-v2.png',
+  './icons/icon-512-v2.png',
+  './icons/apple-touch-icon-v2.png'
 ];
 
 self.addEventListener('install', (event) => {
