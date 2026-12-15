@@ -1,6 +1,6 @@
 # Ruokaskanneri
 
-PWA-sovellus suomalaisten ruokapakettien viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
+PWA-sovellus suomalaisten elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
 
 **Versio:** 0.1.0
 
@@ -10,7 +10,7 @@ PWA-sovellus suomalaisten ruokapakettien viivakoodien skannaamiseen. Sovellus ha
 
 ## About
 
-Ruokaskanneri on selainpohjainen PWA, joka auttaa tekemään sydänystävällisempiä ruokavalintoja kaupassa. Skannaa tuotteen viivakoodi puhelimella, niin sovellus näyttää ravintoarvot ja antaa selkeän arvion suolan, sokerin, tyydyttyneen rasvan ja kuidun perusteella. Sovellus ehdottaa myös parempia vaihtoehtoja samasta tuotekategoriasta.
+Ruokaskanneri on selainpohjainen sovellus, joka auttaa tekemään sydänystävällisempiä ruokavalintoja kaupassa. Skannaa tuotteen viivakoodi puhelimella, niin sovellus näyttää ravintoarvot ja antaa selkeän arvion suolan, sokerin, tyydyttyneiden rasvojen ja kuidun perusteella. Sovellus ehdottaa myös parempia vaihtoehtoja samasta tuotekategoriasta.
 
 ## Ominaisuudet
 
@@ -19,14 +19,14 @@ Ruokaskanneri on selainpohjainen PWA, joka auttaa tekemään sydänystävällise
 - Arvioi tuotteen pisteillä (0–100) sydänterveyden näkökulmasta
 - Näyttää keskeiset ravintoarvot: suola, sokerit, tyydyttynyt rasva, kuitu
 - Antaa suosituksia ja ehdottaa parempia vaihtoehtoja samasta kategoriasta
-- Toimii PWA:na
+- Toimii selainpohjaisena sovelluksena
 
 ## Asennus puhelimeen (PWA)
 
 - **Android (Chrome):** avaa live-linkki, napauta selaimen valikosta “Asenna sovellus” tai sivun “Asenna”-painiketta.
 - **iPhone (Safari):** avaa live-linkki, napauta Jaa → “Lisää Koti-valikkoon”.
 
-## Käyttö paikallisesti
+## Palvelimen asennus
 
 Kameraskannaus vaatii suojatun yhteyden (HTTPS) tai `localhost`-ympäristön.
 
@@ -37,7 +37,7 @@ Kameraskannaus vaatii suojatun yhteyden (HTTPS) tai `localhost`-ympäristön.
 
 ## Lisenssi
 
-Tämä sovellus on lisensoitu [Creative Commons Nimeä-EiKaupallinen-JaaSamoin 4.0 Kansainvälinen (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/) -lisenssillä.
+Tämä sovellus on lisensoitu CC BY-NC-SA 4.0 -lisenssillä (https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
 ## Rakenne
 
