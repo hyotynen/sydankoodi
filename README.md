@@ -23,7 +23,7 @@ Sydänkoodi on selainpohjainen sovellus, joka auttaa tekemään sydänystäväll
 - Skannaa EAN/UPC-viivakoodeja laitteen kameralla
 - Hakee tuotteen ravintoarvot Open Food Facts API:sta
 - Arvioi tuotteen pisteillä (0–100) sydänterveyden näkökulmasta
-- Näyttää keskeiset ravintoarvot: suola, sokerit, tyydyttynyt rasva, kuitu
+- Näyttää keskeiset ravintoarvot: suola, sokeri, rasvat, kuitu
 - Antaa suosituksia ja ehdottaa parempia vaihtoehtoja samasta kategoriasta
 - Toimii selainpohjaisena sovelluksena
 
