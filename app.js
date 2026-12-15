@@ -621,9 +621,6 @@ async function startScan() {
       width: { ideal: 1920 },
       height: { ideal: 1080 },
     };
-    if (navigator.mediaDevices.getSupportedConstraints && navigator.mediaDevices.getSupportedConstraints().focusMode) {
-      videoConstraints.focusMode = 'continuous';
-    }
     const constraints = { audio: false, video: videoConstraints };
     state.stream = await navigator.mediaDevices.getUserMedia(constraints);
     els.video.srcObject = state.stream;
@@ -647,9 +644,15 @@ async function startScan() {
     setStatus('Pidä viivakoodi kehyksessä…');
 
     if ('BarcodeDetector' in window) {
-      const formats = await getSupportedBarcodeFormats();
-      state.detector = new window.BarcodeDetector({ formats });
-      startNativeLoop();
+      try {
+        const formats = await getSupportedBarcodeFormats();
+        state.detector = new window.BarcodeDetector({ formats });
+        startNativeLoop();
+      } catch (e) {
+        console.warn('BarcodeDetector unavailable, using ZXing', e);
+        state.detector = null;
+        await startZxingLoop();
+      }
     } else {
       await startZxingLoop();
     }
@@ -752,6 +755,30 @@ function getRoiCanvas() {
   return roiCanvas;
 }
 
+async function detectInRoi(video) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const ox = Math.round(vw * ROI.x0);
+  const oy = Math.round(vh * ROI.y0);
+  const sw = Math.max(1, Math.round(vw * (ROI.x1 - ROI.x0)));
+  const sh = Math.max(1, Math.round(vh * (ROI.y1 - ROI.y0)));
+
+  const canvas = getRoiCanvas();
+  const scale = Math.min(1, 1100 / sw);
+  const cw = Math.max(1, Math.round(sw * scale));
+  const ch = Math.max(1, Math.round(sh * scale));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(video, ox, oy, sw, sh, 0, 0, cw, ch);
+
+  const barcodes = await state.detector.detect(canvas);
+  if (!barcodes || !barcodes.length) return null;
+  return { barcode: barcodes[0], ox, oy, scale };
+}
+
 function startNativeLoop() {
   let lastDetect = 0;
   let detectErrors = 0;
@@ -760,43 +787,33 @@ function startNativeLoop() {
     if (!state.scanning) return;
     try {
       const v = els.video;
-      if (v.readyState >= 2 && v.videoWidth && v.videoHeight) {
-        if (ts - lastDetect >= 160) {
-          lastDetect = ts;
-          const vw = v.videoWidth;
-          const vh = v.videoHeight;
-          const sx = Math.round(vw * ROI.x0);
-          const sy = Math.round(vh * ROI.y0);
-          const sw = Math.max(1, Math.round(vw * (ROI.x1 - ROI.x0)));
-          const sh = Math.max(1, Math.round(vh * (ROI.y1 - ROI.y0)));
+      if (v.readyState >= 2 && v.videoWidth && v.videoHeight && (ts - lastDetect) >= 180) {
+        lastDetect = ts;
 
-          // Crop to the guide frame and downscale a little for speed.
-          const canvas = getRoiCanvas();
-          const scale = Math.min(1, 1100 / sw);
-          const cw = Math.max(1, Math.round(sw * scale));
-          const ch = Math.max(1, Math.round(sh * scale));
-          if (canvas.width !== cw || canvas.height !== ch) {
-            canvas.width = cw;
-            canvas.height = ch;
-          }
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          ctx.drawImage(v, sx, sy, sw, sh, 0, 0, cw, ch);
+        // Try the guide area first (fast), then the full frame as a fallback.
+        let hit = null;
+        try { hit = await detectInRoi(v); } catch (_) { hit = null; }
 
-          const barcodes = await state.detector.detect(canvas);
-          detectErrors = 0;
-          if (barcodes && barcodes.length > 0) {
-            const b = barcodes[0];
-            if (b.cornerPoints && b.cornerPoints.length) {
-              const mapped = b.cornerPoints.map((p) => ({
-                x: sx + p.x / scale,
-                y: sy + p.y / scale,
-              }));
-              drawBox(mapped);
-            }
-            if (b.rawValue) handleDetected(b.rawValue);
-          } else {
-            clearOverlay();
+        if (!hit) {
+          const full = await state.detector.detect(v);
+          if (full && full.length) {
+            hit = { barcode: full[0], ox: 0, oy: 0, scale: 1 };
           }
+        }
+
+        detectErrors = 0;
+        if (hit && hit.barcode) {
+          const b = hit.barcode;
+          if (b.cornerPoints && b.cornerPoints.length) {
+            const mapped = b.cornerPoints.map((p) => ({
+              x: hit.ox + p.x / hit.scale,
+              y: hit.oy + p.y / hit.scale,
+            }));
+            drawBox(mapped);
+          }
+          if (b.rawValue) handleDetected(b.rawValue);
+        } else {
+          clearOverlay();
         }
       }
     } catch (err) {
@@ -851,18 +868,25 @@ async function startZxingLoop() {
   state.zxingReader = reader;
   state.zxingActive = true;
   setStatus('Pidä viivakoodi kehyksessä…');
+
+  const onResult = (result) => {
+    if (!state.scanning) return;
+    if (result && result.getText) handleDetected(result.getText());
+    // err is normal when no code found in frame; ignore
+  };
+
   try {
     // Reuse the already-open camera stream instead of opening a second one.
-    await reader.decodeFromVideoElement(els.video, (result, err) => {
-      if (!state.scanning) return;
-      if (result && result.getText) {
-        handleDetected(result.getText());
-      }
-      // err is normal when no code found in frame; ignore
-    });
+    await reader.decodeFromVideoElement(els.video, onResult);
   } catch (e) {
-    console.error('ZXing error', e);
-    if (state.scanning) setStatus('Skannaus keskeytyi. Yritä uudelleen tai syötä koodi käsin.', 'error');
+    console.warn('ZXing video element decode failed, retrying with device stream', e);
+    try { reader.reset(); } catch (_) {}
+    try {
+      await reader.decodeFromVideoDevice(null, els.video, onResult);
+    } catch (e2) {
+      console.error('ZXing error', e2);
+      if (state.scanning) setStatus('Skannaus keskeytyi. Yritä uudelleen tai syötä koodi käsin.', 'error');
+    }
   }
 }
 

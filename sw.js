@@ -1,6 +1,6 @@
 /* Offline shell cache with automatic update for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v0.1.0d';
-const ASSET_VERSION = '20261215c';
+const CACHE_NAME = 'ruokaskanneri-v0.1.0e';
+const ASSET_VERSION = '20261215d';
 const PRECACHE = [
   './',
   './index.html',
