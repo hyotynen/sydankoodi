@@ -1,5 +1,5 @@
 /* Simple offline-first shell cache for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v1';
+const CACHE_NAME = 'ruokaskanneri-v0.1.0';
 const PRECACHE = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const PRECACHE = [
   './app.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

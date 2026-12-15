@@ -51,6 +51,8 @@ const els = {
   installBtn: $('installBtn'),
 };
 
+const APP_VERSION = '0.1.0';
+
 const state = {
   stream: null,
   scanning: false,
@@ -62,6 +64,7 @@ const state = {
   lastScanAt: 0,
   busy: false,
   deferredPrompt: null,
+  installAvailable: false,
 };
 
 const RING_C = 2 * Math.PI * 52; // 326.725...
@@ -862,22 +865,39 @@ function wireUI() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
-  // PWA install
+  // PWA install (Android/Chrome install prompt; iOS gets manual instructions)
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (isIos && !isStandalone) {
+    els.installBtn.hidden = false;
+    els.installBtn.textContent = 'Asenna';
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredPrompt = e;
+    state.installAvailable = true;
     els.installBtn.hidden = false;
+    els.installBtn.textContent = 'Asenna sovellus';
   });
   els.installBtn.addEventListener('click', async () => {
-    if (!state.deferredPrompt) return;
-    state.deferredPrompt.prompt();
-    try { await state.deferredPrompt.userChoice; } catch (_) {}
-    state.deferredPrompt = null;
-    els.installBtn.hidden = true;
+    if (state.deferredPrompt) {
+      state.deferredPrompt.prompt();
+      try { await state.deferredPrompt.userChoice; } catch (_) {}
+      state.deferredPrompt = null;
+      state.installAvailable = false;
+      els.installBtn.hidden = true;
+      return;
+    }
+    if (isIos && !isStandalone) {
+      setStatus('iPhone: napauta Jaa-painiketta ja valitse "Lisää Koti-valikkoon".');
+    }
   });
   window.addEventListener('appinstalled', () => {
     state.deferredPrompt = null;
+    state.installAvailable = false;
     els.installBtn.hidden = true;
+    setStatus('Sovellus asennettu.', 'ok');
   });
 
   // Stop camera when page hidden to save battery
@@ -905,6 +925,7 @@ function registerSW() {
 function init() {
   wireUI();
   registerSW();
+  console.log('Ruokaskanneri v' + APP_VERSION);
   // If launched with ?code=...
   const params = new URLSearchParams(location.search);
   const code = params.get('code');

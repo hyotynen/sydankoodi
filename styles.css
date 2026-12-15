@@ -381,6 +381,11 @@ h2 {
   color: var(--ink-soft);
   line-height: 1.6;
 }
+.version-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #7e9188;
+}
 
 /* ============ Empty / loading ============ */
 .empty-state {
@@ -785,6 +790,25 @@ h2 {
   line-height: 1.7;
 }
 .footer a { color: #4f7a64; }
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.version-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #eef6f1;
+  color: #2f6f4e;
+  border: 1px solid #d6e8dc;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 12px;
+}
+.footer-license { margin-top: 6px; }
 .disclaimer {}
 
 /* ============ Responsive ============ */
