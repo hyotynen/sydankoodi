@@ -1046,7 +1046,7 @@ function wireUI() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state.scanning) {
       stopScan();
-      setStatus('Skannaus pysäytetty (sivu taustalla).');
+      setStatus('Skannaus pysäytetty.');
     }
   });
 }
