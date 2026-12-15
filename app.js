@@ -903,10 +903,29 @@ function registerSW() {
   if (!('serviceWorker' in navigator)) return;
   // Only register when served over http(s) (not file://)
   if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((err) => {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      try { reg.update(); } catch (_) {}
+    }).catch((err) => {
       console.warn('SW registration failed', err);
     });
+  });
+
+  // Check for a new deploy when the app comes back to the foreground.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    navigator.serviceWorker.getRegistration().then((reg) => {
+      if (reg) reg.update().catch(() => {});
+    }).catch(() => {});
   });
 }
 

@@ -1,10 +1,11 @@
-/* Simple offline-first shell cache for Ruokaskanneri */
-const CACHE_NAME = 'ruokaskanneri-v0.1.0b';
+/* Offline shell cache with automatic update for Ruokaskanneri */
+const CACHE_NAME = 'ruokaskanneri-v0.1.0c';
+const ASSET_VERSION = '20261215b';
 const PRECACHE = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=' + ASSET_VERSION,
+  './app.js?v=' + ASSET_VERSION,
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -13,14 +14,28 @@ const PRECACHE = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      // cache: 'reload' bypasses the HTTP cache so new files are stored
+      .then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    const stale = keys.filter((k) => k !== CACHE_NAME);
+    const isUpdate = stale.length > 0;
+    await Promise.all(stale.map((k) => caches.delete(k)));
+    await self.clients.claim();
+    if (isUpdate) {
+      // Force open pages to reload so they pick up the new assets immediately.
+      const clients = await self.clients.matchAll({ type: 'window' });
+      for (const client of clients) {
+        try { client.navigate(client.url); } catch (_) {}
+      }
+    }
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -28,10 +43,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // For API calls (Open Food Facts) use network-first so data stays fresh
+  // Open Food Facts API: network-first, keep a fallback copy.
   if (url.origin.includes('openfoodfacts.org')) {
     event.respondWith(
-      fetch(req).then((res) => {
+      fetch(req, { cache: 'no-store' }).then((res) => {
         const copy = res.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
         return res;
@@ -40,20 +55,40 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For navigation and same-origin static assets: cache-first, then network
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        // cache same-origin successful responses
-        if (res && res.ok && url.origin === self.location.origin) {
+  const isShell = url.origin === self.location.origin && (
+    req.mode === 'navigate' ||
+    /\.(?:html|js|css|webmanifest)$/.test(url.pathname)
+  );
+
+  // App shell: network-first with no-store so updates appear right away.
+  if (isShell) {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' }).then((res) => {
+        if (res && res.ok) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
         }
         return res;
-      }).catch(() => {
-        // offline fallback for navigations
+      }).catch(async () => {
+        const cached = await caches.match(req);
+        if (cached) return cached;
         if (req.mode === 'navigate') return caches.match('./index.html');
+        return Response.error();
+      })
+    );
+    return;
+  }
+
+  // Other assets (icons, fonts): cache-first, then network.
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      if (cached) return cached;
+      return fetch(req).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
       });
     })
   );
