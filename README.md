@@ -6,7 +6,7 @@ PWA-sovellus suomalaisten elintarvikkeiden viivakoodien skannaamiseen. Sovellus 
 
 ## Live
 
-👉 **(https://hyotynen.github.io/ruokaskanneri/)**
+👉 **https://hyotynen.github.io/ruokaskanneri/**
 
 ## About
 
