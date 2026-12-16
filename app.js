@@ -10,8 +10,8 @@ const els = {
   overlay: $('overlay'),
   viewport: $('viewport'),
   viewportIdle: $('viewportIdle'),
-  startBtn: $('startBtn'),
-  stopBtn: $('stopBtn'),
+  scanBtn: $('scanBtn'),
+  scanBtnLabel: $('scanBtnLabel'),
   scanStatus: $('scanStatus'),
   manualInput: $('manualInput'),
   manualBtn: $('manualBtn'),
@@ -55,7 +55,7 @@ const els = {
   themeToggle: $('themeToggle'),
 };
 
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.1.2';
 
 const state = {
   stream: null,
@@ -750,6 +750,22 @@ function releaseCamera() {
   try { els.video.srcObject = null; } catch (_) {}
 }
 
+function setScanButtonBusy() {
+  const btn = els.scanBtn;
+  if (!btn) return;
+  btn.disabled = true;
+  if (els.scanBtnLabel) els.scanBtnLabel.textContent = 'Käynnistetään…';
+}
+
+function setScanButtonState(scanning) {
+  const btn = els.scanBtn;
+  if (!btn) return;
+  btn.disabled = false;
+  btn.classList.toggle('scanning', scanning);
+  btn.setAttribute('aria-pressed', scanning ? 'true' : 'false');
+  if (els.scanBtnLabel) els.scanBtnLabel.textContent = scanning ? 'Pysäytä' : 'Käynnistä skannaus';
+}
+
 async function startScan() {
   if (state.scanning) return;
   if (!isSecureContextOk()) {
@@ -762,6 +778,8 @@ async function startScan() {
   }
 
   const hasNativeDetector = 'BarcodeDetector' in window;
+
+  setScanButtonBusy();
 
   try {
     setStatus('Käynnistetään kameraa…');
@@ -790,8 +808,7 @@ async function startScan() {
 
     state.scanning = true;
     els.viewport.classList.add('live', 'scanning');
-    els.startBtn.disabled = true;
-    els.stopBtn.disabled = false;
+    setScanButtonState(true);
     setStatus('Pidä viivakoodi kehyksessä…');
 
     if (hasNativeDetector) {
@@ -826,8 +843,7 @@ function stopScan() {
   }
   releaseCamera();
   els.viewport.classList.remove('live', 'scanning');
-  els.startBtn.disabled = false;
-  els.stopBtn.disabled = true;
+  setScanButtonState(false);
   clearOverlay();
   if (els.scanStatus.textContent.indexOf('Käynnistetään') === 0 || els.scanStatus.textContent.indexOf('Skannaa') === 0) {
     setStatus('Skannaus pysäytetty.');
@@ -1093,8 +1109,14 @@ function loadScriptOnce(src, check) {
 
 // ---------- UI wiring ----------
 function wireUI() {
-  els.startBtn.addEventListener('click', startScan);
-  els.stopBtn.addEventListener('click', () => { stopScan(); setStatus('Skannaus pysäytetty.'); });
+  els.scanBtn.addEventListener('click', () => {
+    if (state.scanning) {
+      stopScan();
+      setStatus('Skannaus pysäytetty.');
+    } else {
+      startScan();
+    }
+  });
 
   els.manualBtn.addEventListener('click', () => {
     lookupBarcode(els.manualInput.value);

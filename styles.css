@@ -351,6 +351,17 @@ h2 {
   gap: 10px;
   flex-wrap: wrap;
 }
+.scan-toggle { width: 100%; justify-content: center; }
+.scan-toggle .scan-icon-stop { display: none; }
+.scan-toggle.scanning .scan-icon-start { display: none; }
+.scan-toggle.scanning .scan-icon-stop { display: block; }
+.scan-toggle.scanning,
+.scan-toggle.scanning:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: none;
+}
 .status {
   font-size: 14px;
   color: var(--ink-muted);
