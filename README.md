@@ -14,7 +14,7 @@ Sydänkoodi on selainpohjainen sovellus, joka auttaa tekemään sydänystäväll
 
 ## Kuvakaappaukset
 
-| Skannaus | Hyvä valinta | Rasvan laatu |
+| Skannaus | Hyvä valinta | Levitteen laatu |
 | --- | --- | --- |
 | <img src="docs/screenshots/01-skannaus.png" width="240" alt="Skannausnäkymä pystysuunnassa"> | <img src="docs/screenshots/02-tulos-hyva.png" width="240" alt="Tuotearvio hyvästä valinnasta"> | <img src="docs/screenshots/03-tulos-varoitus.png" width="240" alt="Tuotearvio ja pehmeän rasvan osuus"> |
 
