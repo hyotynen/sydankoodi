@@ -52,9 +52,10 @@ const els = {
   alternativesList: $('alternativesList'),
   altStatus: $('altStatus'),
   installBtn: $('installBtn'),
+  themeToggle: $('themeToggle'),
 };
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 
 const state = {
   stream: null,
@@ -1192,8 +1193,48 @@ function registerSW() {
   });
 }
 
+// ---------- Theme ----------
+function initTheme() {
+  const root = document.documentElement;
+  const btn = els.themeToggle;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const sync = () => {
+    const dark = root.dataset.theme === 'dark';
+    if (btn) btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    if (meta) meta.setAttribute('content', dark ? '#0f1713' : '#1f9d55');
+  };
+  if (root.dataset.theme !== 'dark' && root.dataset.theme !== 'light') {
+    root.dataset.theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  sync();
+
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      try { localStorage.setItem('sydankoodi-theme', next); } catch (_) {}
+      sync();
+    });
+  }
+
+  // Follow the OS setting only when the user has not chosen explicitly.
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e) => {
+      let stored = null;
+      try { stored = localStorage.getItem('sydankoodi-theme'); } catch (_) {}
+      if (stored === 'light' || stored === 'dark') return;
+      root.dataset.theme = e.matches ? 'dark' : 'light';
+      sync();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+}
+
 // ---------- Init ----------
 function init() {
+  initTheme();
   wireUI();
   registerSW();
   console.log('Sydänkoodi v' + APP_VERSION);

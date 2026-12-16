@@ -1,6 +1,6 @@
 /* Offline shell cache with automatic update for Sydänkoodi */
-const CACHE_NAME = 'sydankoodi-v0.1.0l';
-const ASSET_VERSION = '20261215k';
+const CACHE_NAME = 'sydankoodi-v0.1.1';
+const ASSET_VERSION = '20261215l';
 const PRECACHE = [
   './',
   './index.html',

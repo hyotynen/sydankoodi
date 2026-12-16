@@ -2,7 +2,7 @@
 
 PWA-sovellus elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
 
-**Versio:** 0.1.0
+**Versio:** 0.1.1
 
 ## Live
 
@@ -25,6 +25,7 @@ Sydänkoodi on selainpohjainen sovellus, joka auttaa tekemään sydänystäväll
 - Arvioi tuotteen pisteillä (0–100) sydänterveyden näkökulmasta
 - Näyttää keskeiset ravintoarvot: suola, sokeri, rasvat, kuitu
 - Antaa suosituksia ja ehdottaa parempia vaihtoehtoja samasta kategoriasta
+- Vaalea ja tumma käyttöliittymä (teemanvaihto oikeassa yläkulmassa)
 - Toimii selainpohjaisena sovelluksena
 
 ## Asennus puhelimeen (PWA)

@@ -1,5 +1,6 @@
 /* ============ Base & Tokens ============ */
 :root {
+  color-scheme: light;
   --bg: #f6fbf7;
   --bg-warm: #f2f8f3;
   --surface: #ffffff;
@@ -27,7 +28,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
+html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; background: var(--bg); }
 body {
   margin: 0;
   font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
@@ -90,6 +91,37 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   justify-content: space-between;
   gap: 16px;
 }
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.icon-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: background-color var(--transition), color var(--transition),
+    border-color var(--transition), transform var(--transition);
+}
+.icon-btn:hover {
+  background: var(--surface-alt);
+  color: var(--ink);
+  border-color: var(--brand);
+  transform: translateY(-1px);
+}
+.icon-btn:active { transform: translateY(0); }
+.icon-btn .icon-sun { display: none; }
+[data-theme="dark"] .icon-btn .icon-sun { display: block; }
+[data-theme="dark"] .icon-btn .icon-moon { display: none; }
+
 .brand {
   display: flex;
   align-items: center;
@@ -100,7 +132,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   height: 44px;
   border-radius: 12px;
   overflow: hidden;
-  background: #e8f6ee;
+  background: var(--brand-pale);
   flex-shrink: 0;
   box-shadow: 0 4px 10px rgba(31, 157, 85, 0.2);
 }
@@ -814,6 +846,98 @@ h2 {
 }
 .footer-license { margin-top: 6px; }
 .disclaimer {}
+
+/* ============ Dark theme ============ */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1512;
+  --bg-warm: #111a16;
+  --surface: #16211c;
+  --surface-alt: #1b2721;
+  --ink: #e8f1eb;
+  --ink-muted: #aabdb2;
+  --ink-soft: #8ea398;
+  --line: #2a3a32;
+  --line-light: #223029;
+  --brand: #34c27a;
+  --brand-dark: #7ee2ab;
+  --brand-pale: #1c3a2b;
+  --good: #34c27a;
+  --good-bg: #173425;
+  --warn: #e0a33c;
+  --warn-bg: #33280f;
+  --bad: #e56a6a;
+  --bad-bg: #361b1b;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 16px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+[data-theme="dark"] .blob-a {
+  background: radial-gradient(circle at 30% 30%, #14301f 0%, #102019 45%, transparent 70%);
+}
+[data-theme="dark"] .blob-b {
+  background: radial-gradient(circle at 70% 40%, #17281a 0%, #121c15 45%, transparent 70%);
+}
+[data-theme="dark"] .brand-mark { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background: var(--surface-alt);
+  border-color: var(--brand);
+}
+[data-theme="dark"] .btn-ghost { border-color: var(--line); }
+[data-theme="dark"] h1 .accent { color: var(--brand-dark); }
+[data-theme="dark"] .status.error { color: #ff8f8f; }
+[data-theme="dark"] .input { background: #101a15; border-color: var(--line); }
+[data-theme="dark"] .input::placeholder { color: var(--ink-soft); }
+[data-theme="dark"] .input:hover { border-color: var(--brand); }
+[data-theme="dark"] .chip {
+  background: var(--surface-alt);
+  color: var(--ink-muted);
+  border-color: var(--line);
+}
+[data-theme="dark"] .chip:hover { border-color: var(--brand); }
+[data-theme="dark"] .empty-state { background: var(--surface-alt); border-color: var(--line); }
+[data-theme="dark"] .empty-icon { background: var(--brand-pale); color: var(--brand-dark); }
+[data-theme="dark"] .spinner { border-color: var(--line); border-top-color: var(--brand); }
+[data-theme="dark"] .product-image-wrap { background: var(--surface-alt); }
+[data-theme="dark"] .product-image-fallback { color: var(--ink-soft); }
+[data-theme="dark"] .tag {
+  background: var(--surface-alt);
+  color: var(--ink-muted);
+  border-color: var(--line);
+}
+[data-theme="dark"] .tag.good { color: #7ee2ab; border-color: #2b5c41; }
+[data-theme="dark"] .tag.warn { color: #f0c06a; border-color: #5c4a1e; }
+[data-theme="dark"] .tag.bad { color: #ff9a9a; border-color: #6b2f2f; }
+[data-theme="dark"] .score-ring-bg { stroke: var(--line); }
+[data-theme="dark"] .verdict { background: var(--surface-alt); border-color: var(--line); }
+[data-theme="dark"] .verdict-badge { background: #232f29; }
+[data-theme="dark"] .verdict-badge.good { color: #7ee2ab; }
+[data-theme="dark"] .verdict-badge.ok { color: #c7d98a; }
+[data-theme="dark"] .verdict-badge.warn { color: #f0c06a; }
+[data-theme="dark"] .verdict-badge.bad { color: #ff9a9a; }
+[data-theme="dark"] .meter { background: var(--line); }
+[data-theme="dark"] .detail-card { background: var(--surface-alt); }
+[data-theme="dark"] .detail-icon.heart { background: #3a1f1f; color: #ff9a9a; }
+[data-theme="dark"] .detail-icon.leaf { background: var(--good-bg); color: var(--brand-dark); }
+[data-theme="dark"] .bullet-list li::before { background: var(--ink-soft); }
+[data-theme="dark"] .recommendation-box { background: var(--surface-alt); border-color: var(--line); }
+[data-theme="dark"] .recommendation-box h4 { color: var(--brand-dark); }
+[data-theme="dark"] .recommendation-box p { color: var(--ink-muted); }
+[data-theme="dark"] .alt-card { background: var(--surface); }
+[data-theme="dark"] .alt-card:hover { border-color: var(--brand); }
+[data-theme="dark"] .alt-img { background: var(--surface-alt); border-color: var(--line); }
+[data-theme="dark"] .alt-img.placeholder { color: var(--ink-soft); }
+[data-theme="dark"] .alt-score { background: var(--brand-pale); color: var(--brand-dark); }
+[data-theme="dark"] .alt-score.good { color: #7ee2ab; }
+[data-theme="dark"] .alt-score.ok { color: #c7d98a; }
+[data-theme="dark"] .alt-score.warn { color: #f0c06a; }
+[data-theme="dark"] .alt-score.bad { color: #ff9a9a; }
+[data-theme="dark"] .alt-pick { text-decoration-color: var(--line); }
+[data-theme="dark"] .footer a { color: var(--brand-dark); }
+[data-theme="dark"] .version-badge {
+  background: var(--brand-pale);
+  color: var(--brand-dark);
+  border-color: var(--line);
+}
 
 /* ============ Responsive ============ */
 @media (max-width: 1120px) {
