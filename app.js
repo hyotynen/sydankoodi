@@ -55,7 +55,7 @@ const els = {
   themeToggle: $('themeToggle'),
 };
 
-const APP_VERSION = '0.1.2';
+const APP_VERSION = '0.1.3';
 
 const state = {
   stream: null,
@@ -153,6 +153,9 @@ function getNutrients(p) {
   let sugars = num(n.sugars_100g);
   if (sugars !== null && (sugars < 0 || sugars > 100)) sugars = null;
 
+  let carbs = num(n.carbohydrates_100g);
+  if (carbs !== null && (carbs < 0 || carbs > 100)) carbs = null;
+
   let sat = num(n['saturated-fat_100g']);
   if (sat === null) sat = num(n.saturated_fat_100g);
   if (sat !== null && (sat < 0 || sat > 100)) sat = null;
@@ -186,7 +189,7 @@ function getNutrients(p) {
   }
   if (kcal !== null && (kcal < 0 || kcal > 950)) kcal = null;
 
-  return { salt, sugars, sat, fiber, protein, fat, mono, poly, kcal };
+  return { salt, sugars, carbs, sat, fiber, protein, fat, mono, poly, kcal };
 }
 
 // Soft (unsaturated) vs hard (saturated) fat. Open Food Facts gives MUFA/PUFA
@@ -350,7 +353,7 @@ function buildNutrientBullets(n, levels) {
     const fpColor = fp.softShare >= 0.6 ? 'good' : (fp.softShare >= 0.35 ? 'warn' : 'bad');
     items.push({ t: `Pehmeän ja kovan rasvan suhde: ${fmt(fp.ratio)} : 1`, c: fpColor });
   }
-  items.push({ t: `Sokerit: ${n.sugars !== null ? fmt(n.sugars) + ' g' : '–'}`, c: levels.sugar === 'bad' ? 'bad' : (levels.sugar === 'ok' ? 'warn' : 'good') });
+  items.push({ t: `Hiilihydraatit: ${n.carbs !== null ? fmt(n.carbs) + ' g' : '–'}, joista sokereita ${n.sugars !== null ? fmt(n.sugars) + ' g' : '–'}`, c: levels.sugar === 'bad' ? 'bad' : (levels.sugar === 'ok' ? 'warn' : 'good') });
   items.push({ t: `Suola: ${n.salt !== null ? fmt(n.salt, 2) + ' g' : '–'}`, c: levels.salt === 'bad' ? 'bad' : (levels.salt === 'ok' ? 'warn' : 'good') });
   items.push({ t: `Kuitu: ${n.fiber !== null ? fmt(n.fiber) + ' g' : '–'}${n.protein !== null ? ' · Proteiini: ' + fmt(n.protein) + ' g' : ''}`, c: levels.fiber === 'good' ? 'good' : '' });
   return items;

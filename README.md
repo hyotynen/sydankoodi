@@ -2,7 +2,7 @@
 
 PWA-sovellus elintarvikkeiden viivakoodien skannaamiseen. Sovellus hakee tuotetiedot avoimesta Open Food Facts -tietokannasta ja antaa sydän- ja kolesteroliterveyteen painottuvan arvion.
 
-**Versio:** 0.1.2
+**Versio:** 0.1.3
 
 ## Live
 
